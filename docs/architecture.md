@@ -145,15 +145,12 @@ except the pod's 80 and 443", not the firewall.
 
 `node-exporter.container` is the one thing the firewall *does* guard, and that
 is why it is outside the pod on the host network: a host-network listener is
-an ordinary host listener, so firewalld filters it. Port 9100 is open only to
-`METRICS_SCRAPER` — an address or CIDR from `/etc/insights/deploy.env`,
-default `2.119.67.169`, `metrics.nethesis.it`'s public address; never the
-name, which resolves to a private address inside Nethesis's network — and
-the unit `BindsTo=firewalld.service`, so with no firewall the exporter is
-not running rather than open to everyone. The same `METRICS_SCRAPER` is the
-only source Traefik lets read `/metrics/*` (see "Metrics" below): one value,
-enforced by the firewall where the firewall can see the port and by the
-proxy where it cannot.
+an ordinary host listener, so firewalld filters it. Port 9100 is open only to the
+addresses and CIDRs in `METRICS_SCRAPER`, a comma-separated list in
+`/etc/insights/deploy.env` that defaults to `2.119.67.169,24.144.77.240`.
+The unit uses `BindsTo=firewalld.service` so the exporter stops with the
+firewall. Traefik enforces the same allowlist on `/metrics/*` (see "Metrics"
+below).
 
 **Three independent pipelines, one proxy, one auth cache, three databases.**
 The bundle path spends money per call, so everything in it exists to avoid
@@ -1268,8 +1265,10 @@ package depending on `internal/platform/metrics` itself -- only the three
 Traefik republishes each binary's `/metrics`, plus its own built-in
 Prometheus exporter, at a public path under `/metrics/*`
 (`deploy/traefik/dynamic.yaml.tmpl`), gated by source address alone: the
-`metrics-allow` `ipAllowList` admits only `METRICS_SCRAPER` (rendered from
-`deploy.env` by `deploy/render.sh`) and answers everyone else `403`. There is
+`metrics-allow` `ipAllowList` admits only the monitoring allowlist, the
+comma-separated addresses and CIDRs in `METRICS_SCRAPER` (rendered from
+`deploy.env` into `METRICS_SOURCE_RANGES` by `deploy/render.sh`), and answers
+everyone else `403`. There is
 no password, matching every other host `metrics.nethesis.it` scrapes; a
 BasicAuth credential shipped first and was removed as the one exception. It
 is Traefik's check rather than firewalld's because the pod's 443 is
@@ -2767,7 +2766,7 @@ The CrowdSec routes strip `/blocklist/crowdsec`, so `threatd` sees `/v1/...`
 from either client. That full strip is why `blocklist-crowdsec-api` stops at
 `/v1/`: over the whole `/blocklist/crowdsec/` namespace it would turn
 `/blocklist/crowdsec/metrics` into `threatd`'s own `/metrics`, which answers
-`METRICS_SCRAPER` only. The fence covers what is left, so nothing under
+the `METRICS_SCRAPER` allowlist only. The fence covers what is left, so nothing under
 `/blocklist/crowdsec` falls through to `blocklist-ui`, where a node's system
 credential would meet the operator BasicAuth. It strips only `/blocklist`, so
 `threatd` sees `/crowdsec/...` and answers `404`. The entitled routers are

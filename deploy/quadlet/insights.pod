@@ -9,7 +9,7 @@ Description=nethesis-insights
 [Pod]
 PodName=insights
 # The only ports the pod publishes (node-exporter.container, outside the pod
-# on the host network, adds 9100 for the metrics server only). Every backend
+# on the host network, adds 9100 for monitoring sources only). Every backend
 # listens on
 # loopback inside the shared namespace and has no published port at all, which
 # is what keeps the three unauthenticated operator UIs reachable only through

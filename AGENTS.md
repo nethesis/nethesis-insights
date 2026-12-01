@@ -804,7 +804,7 @@ after:
 // SPDX-License-Identifier: GPL-3.0-or-later
 ```
 
-`#`-comment form for SQL, YAML, Makefile and shell; `<!-- … -->` for HTML
+`#`-comment form for SQL, YAML, Makefile, shell and Python; `<!-- … -->` for HTML
 templates; `/* … */` for CSS. In `internal/ui/chrome/templates/layout.html` the header
 sits outside any `{{define}}` block, so it is emitted into the served page
 source — that is correct and intended for GPL.

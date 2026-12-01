@@ -81,8 +81,8 @@ tags:
   - name: observability
     description: >-
       Prometheus scrape endpoints for the four Go binaries and the Traefik
-      proxy. No credential: the proxy answers only the metrics server's
-      source address (`METRICS_SCRAPER`) and everyone else `403`.
+      proxy. The proxy admits sources listed in `METRICS_SCRAPER` without
+      credentials and returns `403` to other clients.
 paths:
   /logs/v1/bundles:
     post:
@@ -984,12 +984,11 @@ paths:
         Exposition-format text for `insightsd`'s process, HTTP, bundle-queue,
         LLM-call, budget and housekeeping-pass metrics -- see
         `docs/admin-guide.md`'s "Metrics" section for the full metric list.
-        Unlike the six pipeline surfaces above, this takes **no
-        credential**: Traefik's `metrics-allow` middleware admits only the
-        metrics server's source address (`METRICS_SCRAPER` in
-        `/etc/insights/deploy.env`, default `2.119.67.169`) and answers
-        every other client `403`, the same rule as every other host that
-        server scrapes. OpenAPI has no security scheme for a source-address
+        Traefik's `metrics-allow` middleware admits sources listed in
+        `METRICS_SCRAPER` without credentials and returns `403` to other
+        clients. The list defaults to `2.119.67.169,24.144.77.240` and can
+        be overridden in `/etc/insights/deploy.env`.
+        OpenAPI has no security scheme for a source-address
         check, hence `security: []`. `insightsd` itself answers on its own
         `LISTEN_ADDR` (`GET /metrics` with no `/logs` prefix) -- the address
         check exists only at the proxy, on the public path.
@@ -1001,7 +1000,7 @@ paths:
             text/plain; version=0.0.4; charset=utf-8:
               schema: { type: string }
         "403":
-          description: The client is not the metrics server's address.
+          description: The client address is outside the monitoring allowlist.
 
   /metrics/threat:
     get:
@@ -1021,7 +1020,7 @@ paths:
             text/plain; version=0.0.4; charset=utf-8:
               schema: { type: string }
         "403":
-          description: The client is not the metrics server's address.
+          description: The client address is outside the monitoring allowlist.
 
   /metrics/sizing:
     get:
@@ -1041,7 +1040,7 @@ paths:
             text/plain; version=0.0.4; charset=utf-8:
               schema: { type: string }
         "403":
-          description: The client is not the metrics server's address.
+          description: The client address is outside the monitoring allowlist.
 
   /metrics/authd:
     get:
@@ -1061,7 +1060,7 @@ paths:
             text/plain; version=0.0.4; charset=utf-8:
               schema: { type: string }
         "403":
-          description: The client is not the metrics server's address.
+          description: The client address is outside the monitoring allowlist.
 
   /metrics/traefik:
     get:
@@ -1083,7 +1082,7 @@ paths:
             text/plain; version=0.0.4; charset=utf-8:
               schema: { type: string }
         "403":
-          description: The client is not the metrics server's address.
+          description: The client address is outside the monitoring allowlist.
 
 components:
   securitySchemes:
