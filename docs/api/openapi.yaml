@@ -986,7 +986,7 @@ paths:
         `docs/admin-guide.md`'s "Metrics" section for the full metric list.
         Traefik's `metrics-allow` middleware admits sources listed in
         `METRICS_SCRAPER` without credentials and returns `403` to other
-        clients. The list defaults to `2.119.67.169` and can
+        clients. The list defaults to `2.119.67.169,24.144.77.240` and can
         be overridden in `/etc/insights/deploy.env`.
         OpenAPI has no security scheme for a source-address
         check, hence `security: []`. `insightsd` itself answers on its own

@@ -12,7 +12,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--json", action="store_true", help="format the list for Traefik YAML")
 args = parser.parse_args()
 
-configured = os.environ.get("METRICS_SCRAPER") or "2.119.67.169"
+configured = os.environ.get("METRICS_SCRAPER") or "2.119.67.169,24.144.77.240"
 sources = []
 for entry in configured.split(","):
     source = entry.strip()

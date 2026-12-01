@@ -123,7 +123,7 @@ Then close the host:
 This turns Cockpit off and turns the firewall on, with only SSH, HTTP and
 HTTPS allowed. It also opens port 9100 — the host metrics exporter, see
 "Metrics" — only to `2.119.67.169` (the public address of
-`metrics.nethesis.it`) by default. To override the list,
+`metrics.nethesis.it`) and `24.144.77.240` by default. To override the list,
 supply comma-separated IP addresses or CIDR ranges, for example
 `METRICS_SCRAPER=203.0.113.10,203.0.113.20 bash deploy/host-firewall.sh`.
 Use the same value in `deploy.env` in step 6. Both scripts read that file
@@ -261,7 +261,7 @@ optional third:
     END
 
 Set `METRICS_SCRAPER` to replace the default monitoring allowlist
-(`2.119.67.169`). If you supplied a custom list in
+(`2.119.67.169` and `24.144.77.240`). If you supplied a custom list in
 step 1, use the same comma-separated value here so the firewall and proxy
 allow the same sources.
 
@@ -473,7 +473,7 @@ configuration (install step 6); `METRICS_SCRAPER` is also read by
 |---|---|
 | `INSIGHTS_HOST` | the public hostname every route answers on. Required |
 | `ACME_EMAIL` | contact address for the Let's Encrypt account. Required |
-| `METRICS_SCRAPER` | Comma-separated IP addresses or CIDR ranges allowed on the `/metrics/` paths and port 9100 (default `2.119.67.169`) |
+| `METRICS_SCRAPER` | Comma-separated IP addresses or CIDR ranges allowed on the `/metrics/` paths and port 9100 (default `2.119.67.169,24.144.77.240`) |
 
 ## Authentication
 

@@ -147,7 +147,7 @@ except the pod's 80 and 443", not the firewall.
 is why it is outside the pod on the host network: a host-network listener is
 an ordinary host listener, so firewalld filters it. Port 9100 is open only to the
 addresses and CIDRs in `METRICS_SCRAPER`, a comma-separated list in
-`/etc/insights/deploy.env` that defaults to `2.119.67.169`.
+`/etc/insights/deploy.env` that defaults to `2.119.67.169,24.144.77.240`.
 The unit uses `BindsTo=firewalld.service` so the exporter stops with the
 firewall. Traefik enforces the same allowlist on `/metrics/*` (see "Metrics"
 below).
