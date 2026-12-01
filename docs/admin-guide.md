@@ -90,13 +90,13 @@ of each service may run against a given database.
 | Container runtime | rootful `podman` 5 or newer, with `container-selinux`, from the distribution repositories |
 | CPU and memory | 2 vCPU and 2 GB RAM is enough for a fleet of a few thousand nodes. The databases are small and the model runs off-box. |
 | Disk | 20 GB. The three SQLite files stay in the low hundreds of MB at fleet scale; the journal is capped during install. |
-| Network | ports 80 and 443 free on the host **and reachable from the internet**. The certificate is issued over HTTP-01, so port 80 must be genuinely reachable, not merely unfiltered. The install turns the host firewall on and leaves only SSH, 80 and 443 open, plus 9100 (host metrics) for the metrics server alone. |
+| Network | ports 80 and 443 free on the host **and reachable from the internet**. The certificate is issued over HTTP-01, so port 80 must be genuinely reachable, not merely unfiltered. The install turns the host firewall on and leaves only SSH, 80 and 443 open, plus 9100 (host metrics) for allowed monitoring addresses. |
 | DNS | one A record pointing at the host. Everything is served from that one hostname. |
 | Credentials | an OpenAI-compatible API key, if the log pipeline is to call a model. Threat Shield and fleet sizing need none. |
 
 Give the host to this deployment alone. The install caps the journal
 system-wide, turns Cockpit off and closes every port except SSH, 80 and 443
-(and 9100 for the metrics server), which is only correct on a machine that
+(and 9100 for allowed monitoring addresses), which is only correct on a machine that
 runs nothing else.
 
 ## Installing the server
@@ -122,17 +122,15 @@ Then close the host:
 
 This turns Cockpit off and turns the firewall on, with only SSH, HTTP and
 HTTPS allowed. It also opens port 9100 — the host metrics exporter, see
-"Metrics" — to the metrics server and nobody else. By default that is
-`2.119.67.169`, the public address of `metrics.nethesis.it`; the name itself
-is not used, because inside the Nethesis network it points to a private
-address. To allow a different server, put its address in front of the
-command — `METRICS_SCRAPER=203.0.113.10 bash deploy/host-firewall.sh` — and
-set the same value in `deploy.env` in step 6, which the script also reads
-once it exists. It must be an IP address or a CIDR range, never a name; the
-script stops, changing nothing, if it is not. **If the metrics server
-changes address, set the new one and run both this script and step 6's
-render again**: until then it cannot scrape, and re-running also closes the
-old address. Cloud images of Rocky, Alma and RHEL often ship with Cockpit —
+"Metrics" — only to `2.119.67.169` (the public address of
+`metrics.nethesis.it`) by default. To override the list,
+supply comma-separated IP addresses or CIDR ranges, for example
+`METRICS_SCRAPER=203.0.113.10,203.0.113.20 bash deploy/host-firewall.sh`.
+Use the same value in `deploy.env` in step 6. Both scripts read that file
+once it exists. **When the list changes, run both this script and step 6's
+render again** to grant access to new sources and revoke it for removed ones.
+
+Cloud images of Rocky, Alma and RHEL often ship with Cockpit —
 a web login with root access — listening on port 9090 and no firewall at all.
 The script allows SSH before it starts the firewall, so it cannot cut off the
 session you run it from. Running it again changes nothing.
@@ -204,7 +202,7 @@ and network figures. It sits **outside** the pod, on the host's network, and
 listens on port 9100. That is what lets the firewall guard it: unlike a
 published pod port, it is an ordinary host service. It will not start without
 the firewall, and it stops if the firewall stops, so it is never reachable by
-anyone but the metrics server.
+anyone outside the monitoring allowlist.
 
 ### 5. Create the secrets
 
@@ -262,20 +260,19 @@ optional third:
     ACME_EMAIL=admin@example.com
     END
 
-`METRICS_SCRAPER` is the optional one: the address (or CIDR range) of the
-metrics server, the only client allowed to read the `/metrics/` paths — see
-"Metrics". Leave it out to keep the default, `2.119.67.169`. If you set it
-in step 1, add the same `METRICS_SCRAPER=<address>` line here, or the
-firewall and the proxy will let in different servers.
+Set `METRICS_SCRAPER` to replace the default monitoring allowlist
+(`2.119.67.169`). If you supplied a custom list in
+step 1, use the same comma-separated value here so the firewall and proxy
+allow the same sources.
 
 Then render:
 
     bash deploy/render.sh
 
 This writes `/etc/traefik/traefik.yaml` and
-`/etc/traefik/dynamic/dynamic.yaml`. It fails loudly if either value is unset
-rather than rendering a broken config, and refuses a `METRICS_SCRAPER` that
-is not an address. Re-run it after any change to any of the three.
+`/etc/traefik/dynamic/dynamic.yaml`. The renderer checks the two required values
+and validates each monitoring address before writing either file. Re-run it
+after changing any of the three settings.
 
 The routing half lands in a **directory** the proxy watches, rather than in a
 single file, so that an extra set of routers can be dropped in beside it
@@ -476,7 +473,7 @@ configuration (install step 6); `METRICS_SCRAPER` is also read by
 |---|---|
 | `INSIGHTS_HOST` | the public hostname every route answers on. Required |
 | `ACME_EMAIL` | contact address for the Let's Encrypt account. Required |
-| `METRICS_SCRAPER` | IP address or CIDR range of the metrics server, the only client allowed on the `/metrics/` paths and on port 9100 (default `2.119.67.169`, `metrics.nethesis.it`'s public address). Never a hostname |
+| `METRICS_SCRAPER` | Comma-separated IP addresses or CIDR ranges allowed on the `/metrics/` paths and port 9100 (default `2.119.67.169`) |
 
 ## Authentication
 
@@ -774,16 +771,16 @@ config with the labels the dashboard needs is further down.
 
 | `service` label | URL | What it measures | Access |
 |---|---|---|---|
-| `logs` | `https://<host>/metrics/logs` | the log pipeline (`insightsd`): machines reporting, gate decisions, findings, queue, AI calls and spend | only from the metrics server |
-| `threat` | `https://<host>/metrics/threat` | Threat Shield (`threatd`): machines reporting, events, blocklist size, ingest queue, blocklist pass | only from the metrics server |
-| `sizing` | `https://<host>/metrics/sizing` | fleet sizing (`sizingd`): cohort pass | only from the metrics server |
-| `authd` | `https://<host>/metrics/authd` | node login checks (`authd`): cache hits, upstream answers | only from the metrics server |
-| `traefik` | `https://<host>/metrics/traefik` | the proxy: every request, by route and status | only from the metrics server |
-| — | `http://<host>:9100/metrics` | the host: CPU, memory, disk, network | only from the metrics server |
+| `logs` | `https://<host>/metrics/logs` | the log pipeline (`insightsd`): machines reporting, gate decisions, findings, queue, AI calls and spend | monitoring allowlist |
+| `threat` | `https://<host>/metrics/threat` | Threat Shield (`threatd`): machines reporting, events, blocklist size, ingest queue, blocklist pass | monitoring allowlist |
+| `sizing` | `https://<host>/metrics/sizing` | fleet sizing (`sizingd`): cohort pass | monitoring allowlist |
+| `authd` | `https://<host>/metrics/authd` | node login checks (`authd`): cache hits, upstream answers | monitoring allowlist |
+| `traefik` | `https://<host>/metrics/traefik` | the proxy: every request, by route and status | monitoring allowlist |
+| — | `http://<host>:9100/metrics` | the host: CPU, memory, disk, network | monitoring allowlist |
 
 None of them has a password, the same as every other host
 `metrics.nethesis.it` scrapes. What protects them is the source address:
-only `METRICS_SCRAPER` (default `2.119.67.169`, see install step 6) gets an
+only sources listed in `METRICS_SCRAPER` (see install step 6) get an
 answer. The proxy checks it for the five `https` paths — everyone else gets
 `403` — and the host firewall checks it for port 9100, where everyone else
 gets no answer at all. The two checks are in different places because the
@@ -810,9 +807,8 @@ public path under a dedicated `/metrics/` namespace:
 
 The local paths are unauthenticated, the same as every other endpoint's
 unproxied local form — see "Before exposing a dashboard" below for the same
-reasoning applied to the operator UI. The five public paths answer only the
-metrics server's address (`METRICS_SCRAPER`), with no credential of any
-kind. Traefik checks the address itself (the `metrics-allow` middleware);
+reasoning applied to the operator UI. The five public paths accept requests from the
+monitoring allowlist (`METRICS_SCRAPER`) without credentials. Traefik checks the address itself (the `metrics-allow` middleware);
 the four Go binaries never see the check.
 
 **Every metric is prefixed with the name of the container exporting it** —
@@ -916,7 +912,7 @@ scrape_configs:
 The last job is the host itself: `node_exporter`'s standard `node_*` metrics,
 straight from port 9100 rather than through the proxy. Like the other five it
 has no password, and unlike them no TLS either; the firewall, which lets in
-only the metrics server, is its only protection (install step 1).
+only the configured monitoring addresses, is its only protection (install step 1).
 
 The five `/metrics/` targets all scrape the same host on the same port,
 differing only in the path, and Prometheus keeps no label for the path. So the

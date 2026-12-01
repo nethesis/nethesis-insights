@@ -154,7 +154,7 @@ func scanPaths(t *testing.T, path string) parsed {
 // pseudo-service rather than pinned as excluded the way /healthz is.
 //
 // They are also the only operations with no credential at all: Traefik
-// admits one source address (METRICS_SCRAPER) and nothing else, which
+// checks the source address against METRICS_SCRAPER, which
 // OpenAPI has no security scheme for. So they are marked noCredential and
 // must say `security: []` explicitly -- an opt-out has to be written down,
 // and TestEveryOperationDeclaresSecurity still fails any other operation

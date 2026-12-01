@@ -6,7 +6,7 @@
 [Unit]
 Description=Prometheus node exporter (host metrics)
 # Port 9100 is open to the whole internet except for firewalld, which lets
-# only the metrics server in (deploy/host-firewall.sh). BindsTo= makes that
+# only monitoring sources in (deploy/host-firewall.sh). BindsTo= makes that
 # the only way this runs: with no firewalld the unit does not start, and a
 # firewalld that stops or dies takes this down with it, so "scraper only"
 # never quietly becomes "anyone".

@@ -4,7 +4,7 @@
 #
 # Rendered to /etc/traefik/traefik.yaml at deploy time:
 #   set -a; . /etc/insights/deploy.env; set +a
-#   envsubst '$INSIGHTS_HOST $ACME_EMAIL $METRICS_SCRAPER' < traefik.yaml.tmpl > /etc/traefik/traefik.yaml
+#   envsubst '$INSIGHTS_HOST $ACME_EMAIL' < traefik.yaml.tmpl > /etc/traefik/traefik.yaml
 # INSIGHTS_HOST and ACME_EMAIL are both deploy-time inputs -- see
 # dynamic.yaml.tmpl for every Host() matcher INSIGHTS_HOST also drives.
 # Both Traefik files are templates deliberately: templating one and leaving
