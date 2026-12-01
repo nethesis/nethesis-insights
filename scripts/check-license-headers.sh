@@ -13,7 +13,7 @@
 #   SPDX-License-Identifier: GPL-3.0-or-later
 #
 # wrapped in the comment form for the file's type ("//" Go, "#" SQL/YAML/
-# Makefile/shell, "<!-- ... -->" HTML templates, "/* ... */" CSS). This is
+# Makefile/shell/Python, "<!-- ... -->" HTML templates, "/* ... */" CSS). This is
 # stricter than grepping for the bare SPDX string: a header pasted in the
 # wrong comment style (e.g. a "#"-prefixed line copied into a .go file) is a
 # real defect -- it doesn't compile as a license notice for that language --
@@ -102,15 +102,15 @@ while IFS= read -r f; do
     fi
 
     # Pick the comment form for this file's type. CLAUDE.md: "//" for Go,
-    # "#" for SQL/YAML/Makefile/shell, "<!-- ... -->" for HTML templates,
+    # "#" for SQL/YAML/Makefile/shell/Python, "<!-- ... -->" for HTML templates,
     # "/* ... */" for CSS.
     case "$base" in
         Makefile|Containerfile)
-            style=hash ;;
+            style='hash' ;;
         *)
             case "$ext" in
                 go) style=slashslash ;;
-                sh|yml|yaml|sql|conf|tmpl|container|volume|pod) style=hash ;;
+                sh|py|yml|yaml|sql|conf|tmpl|container|volume|pod) style='hash' ;;
                 html) style=htmlblock ;;
                 css) style=cssblock ;;
                 *)
