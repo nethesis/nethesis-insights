@@ -245,7 +245,7 @@ http:
     # over /v1/ like blocklist-api's, and never over the whole
     # /blocklist/crowdsec/ namespace: strip-blocklist-crowdsec would turn
     # /blocklist/crowdsec/metrics into threatd's /metrics, which must answer
-    # METRICS_SCRAPER only.
+    # the METRICS_SCRAPER allowlist only.
     blocklist-crowdsec-api:
       rule: "Host(`${INSIGHTS_HOST}`) && PathPrefix(`/blocklist/crowdsec/v1/`)"
       entryPoints: [websecure]
