@@ -2453,17 +2453,18 @@ is internal), widens the NethVoice proxy and Nextcloud/OnlyOffice dismissal
 rules and keeps a SIP header carrying an attack payload an attack. Draft 7 (`r7`, the same day) adds D14:
 a program describing its own internals without reporting an error, or
 warning about something that does not change how it behaves, is
-dismissed. Draft 8 (`r8`, 2026-12-15) adds two operator rulings: TLS
+dismissed. Draft 8 (`r8`, 2026-12-15) adds operator rulings, all dismissals: TLS
 failures on incoming mail (Postfix, rspamd) are spammers or broken senders
-and are dismissed (D15), every rclone-gateway error is dismissed (D16)
-instead of being kept internal, and so is a warning at priority 4 or lower
-the administrator can do nothing about, such as a VDO kernel notice (D17),
-any error from Webtop's Smack XMPP library (D18), and every Loki query
-that timed out (D13), which I2 used to keep internal, and a Mattermost
-search failing on what the user typed (D2), and a transient rspamd error
-such as a lost worker heartbeat (D19), and a program falling back to a
-default for an optional setting that is not set (D20). D10 also gains
-kamailio's protocol/port mismatch warnings as proxy noise. Each bump re-asks every pending class once. Asked
+(D15); a warning at priority 4 or lower the administrator can do nothing
+about, such as a VDO kernel notice (D17); every Loki query that timed out
+(D13), which I2 used to keep internal; a Mattermost search failing on what
+the user typed (D2); a transient rspamd error such as a lost worker
+heartbeat (D19); a program falling back to a default for an optional
+setting that is not set (D20); and kamailio's protocol/port mismatch
+warnings as proxy noise (D10). Draft 9 (`r9`, the same day) takes back two
+of draft 8's dismissals: every rclone-gateway error and every Webtop Smack
+error or warning are internal (I2, I1), explicitly, so the timeout and
+temporary-fault rules do not catch them; D16 and D18 are gone. Each bump re-asks every pending class once. Asked
 with no precedents (zero-shot) it was worse: 12% wrong instead of 6%. Most of
 the rules below exist so that every automatic decision stays undoable and
 the rewritten rules still get measured.

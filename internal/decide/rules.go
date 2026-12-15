@@ -11,11 +11,11 @@ import _ "embed"
 // RulesVersion stamps every stored decision with the rules text it was made
 // under. Bump it by hand whenever rules.md changes; the test pins the file's
 // hash so forgetting fails the build.
-const RulesVersion = "r8"
+const RulesVersion = "r9"
 
 // Rules is rules.md verbatim.
 //
 //go:embed rules.md
 var Rules string
 
-const rulesSHA256 = "8cfa6fe0df3165618a5033cf2ef5f490360f51fff055708efe46b81067da9bfc"
+const rulesSHA256 = "279f3d3be5278813fb6ee5f89aa0ff218ba6832871f52ffcfeecd7c9f8acca26"

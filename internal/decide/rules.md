@@ -1,4 +1,4 @@
-# Review rules (draft 8)
+# Review rules (draft 9)
 
 Labels: customer = send to the customer; internal = keep for Nethesis;
 dismiss = nobody needs to act. Rules are checked in order; the first that
@@ -14,15 +14,16 @@ G2. Development problems the customer cannot act on are internal: bugs in
     our code, problems in the configuration we ship, our own plumbing and
     infrastructure (I1-I5). A program describing its own internals without
     reporting an error, or warning about something that does not change
-    how it behaves, is not a problem: D14. Exceptions: rclone-gateway
-    errors (D16), Webtop Smack errors (D18) and failing Mattermost
-    searches (D2) are dismissed.
+    how it behaves, is not a problem: D14. Exception: failing Mattermost
+    searches are dismissed (D2).
 G3. Configuration errors the administrator can fix go to the customer
     (C4, C6).
 G4. Temporary faults are never sent to the customer. A single request that
     timed out, a dropped connection or a service that failed while stopping
     is dismissed (D7, D13), even between our own components. One of our
     components that is down or keeps refusing connections is internal (I4).
+    Exception: every rclone-gateway error is internal (I2), timeouts and
+    dropped connections included.
 
 ## Send to the customer
 
@@ -53,12 +54,15 @@ C7. Successful root SSH logins.
 
 I1. A bug in our code: ReferenceError, TypeError, panic, unhandled
     exception, parser error, PHP warning, in NethVoice/NethCTI, the
-    middleware, Webtop, FreePBX/Tancredi glue or Mattermost. (Webtop
-    Smack errors: D18; failing Mattermost searches: D2.)
-I2. Our infrastructure: the cluster task queue (Redis),
-    monitoring/Prometheus/alert delivery, Loki queries made by our
-    collector. (The rclone gateway: D16; a Loki query that timed out:
-    D13.)
+    middleware, Webtop, FreePBX/Tancredi glue or Mattermost; every error or
+    warning from Webtop's Smack XMPP chat library (e.g. "[Smack Cached
+    Executor] Roster not loaded while processing Presence Stanza").
+    (Failing Mattermost searches: D2.)
+I2. Our infrastructure: the rclone backup gateway (every rclone-gateway
+    error: uploads failing or interrupted, timeouts, names that do not
+    resolve, dropped connections, servers down), the cluster task queue
+    (Redis), monitoring/Prometheus/alert delivery, Loki queries made by our
+    collector. (A Loki query that timed out: D13.)
 I3. The NethVoice proxy failing in itself: kamailio or rtpengine not
     starting, the media proxy unavailable, Redis unreachable, codec,
     transcoding or SRTP crypto negotiation problems. (Parse, TLS and
@@ -68,8 +72,8 @@ I4. Our own plumbing failing: the satellite database and transcription
     broken or disabled FreePBX modules, default ARI credentials, sound-file
     conflicts, a product logging personal data or passwords; one of our
     components down or refusing connections (Asterisk not connected, the
-    FreePBX database refusing connections, the CTI backend
-    unreachable). A request that timed out is not one of
+    FreePBX database refusing connections, the CTI backend unreachable,
+    rclone gateway servers down). A request that timed out is not one of
     these: D13.
 I5. Capacity limits in a product we ship: Apache MaxRequestWorkers, PHP-FPM
     pool busy, database "too many connections", database buffer pool too
@@ -130,16 +134,11 @@ D15. TLS failures on incoming mail: Postfix or rspamd failing to set up
     aborted, "TLS library problem"). The remote side is a spammer or a
     broken sender: not a probe (G1, C3) and nothing the administrator can
     fix. SMTP AUTH failures stay C3.
-D16. Any rclone-gateway error: uploads to remote storage failing or
-    interrupted, timeouts, names that do not resolve, dropped connections,
-    servers down.
 D17. Warnings at priority 4 (<4>) or lower that the administrator can do
     nothing about, such as kernel or storage-driver notices (e.g. VDO
     "kvdo0:reader: Page ... invalidated after read"). C1 still wins: a
     crash, soft lockup, hung task or out of memory goes to the customer
     whatever its priority.
-D18. Any Webtop error from Smack, its XMPP chat library (e.g. "[Smack
-    Cached Executor] Roster not loaded while processing Presence Stanza").
 D19. Transient rspamd errors that pass on their own, such as lost
     heartbeats from a worker ("rspamd_main_heartbeat_cb: lost ... heartbeat
     from worker type hs_helper").
