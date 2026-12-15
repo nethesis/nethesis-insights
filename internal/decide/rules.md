@@ -141,3 +141,7 @@ D18. Any Webtop error from Smack, its XMPP chat library (e.g. "[Smack
 D19. Transient rspamd errors that pass on their own, such as lost
     heartbeats from a worker ("rspamd_main_heartbeat_cb: lost ... heartbeat
     from worker type hs_helper").
+D20. A program falling back to a default because an optional setting is
+    not set ("SATELLITE_PGSQL_HOST not set; defaulting to ..."), when
+    nothing says the default failed. A setting left empty that turns a
+    feature off is still C6.
