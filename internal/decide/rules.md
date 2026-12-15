@@ -109,7 +109,9 @@ D10. NethVoice proxy (kamailio) errors caused by outside traffic, broken
     headers, TLS handshake errors and full TLS write buffers, connection
     errors (reset, refused, no route, timeout, branch limit), SIP hostnames
     that do not resolve, dialogs not found, topos warnings about record
-    routing and failures to store a dialog record. Exception: a SIP header
+    routing, failures to store a dialog record, and protocol/port mismatch
+    warnings ("get_send_socket2(): protocol/port mismatch (forced tls:...,
+    to udp:...)"). Exception: a SIP header
     carrying an attack payload, such as SQL injection (OR '1'='1'), is an
     attack (G1, C3).
 D13. Requests that timed out, even between our own components: backend or

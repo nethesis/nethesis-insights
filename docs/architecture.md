@@ -2462,7 +2462,8 @@ any error from Webtop's Smack XMPP library (D18), and every Loki query
 that timed out (D13), which I2 used to keep internal, and a Mattermost
 search failing on what the user typed (D2), and a transient rspamd error
 such as a lost worker heartbeat (D19), and a program falling back to a
-default for an optional setting that is not set (D20). Each bump re-asks every pending class once. Asked
+default for an optional setting that is not set (D20). D10 also gains
+kamailio's protocol/port mismatch warnings as proxy noise. Each bump re-asks every pending class once. Asked
 with no precedents (zero-shot) it was worse: 12% wrong instead of 6%. Most of
 the rules below exist so that every automatic decision stays undoable and
 the rewritten rules still get measured.

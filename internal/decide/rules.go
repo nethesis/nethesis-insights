@@ -18,4 +18,4 @@ const RulesVersion = "r8"
 //go:embed rules.md
 var Rules string
 
-const rulesSHA256 = "0f0c06254baa904f0a4c61099e6974be35d8ad4ea5397de550b27211849e7caf"
+const rulesSHA256 = "8cfa6fe0df3165618a5033cf2ef5f490360f51fff055708efe46b81067da9bfc"
