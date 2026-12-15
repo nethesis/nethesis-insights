@@ -39,6 +39,8 @@ type fakeReader struct {
 	secCount   int
 	decisions  []logsstore.ClassDecision
 	classSeen  logsstore.ClassFilter // the last filter ListClasses was called with
+	recurring  []logsstore.RecurringRow
+	recurSince int64 // the last since RecurringInternal was called with
 
 	err error // when set, every method returns this error instead
 }
@@ -134,6 +136,14 @@ func (f *fakeReader) ListTemplates(ctx context.Context, systemID string, limit i
 		}
 	}
 	return out, nil
+}
+
+func (f *fakeReader) RecurringInternal(_ context.Context, since int64) ([]logsstore.RecurringRow, error) {
+	f.recurSince = since
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.recurring, nil
 }
 
 func (f *fakeReader) ListClasses(_ context.Context, filter logsstore.ClassFilter) ([]logsstore.ClassRow, error) {
@@ -304,6 +314,7 @@ var routes = []struct {
 	{"/review", "<h1>Review</h1>"},
 	{"/review/stats", "<h1>Review stats</h1>"},
 	{"/review/audit", "<h1>Review audit</h1>"},
+	{"/recurring", "<h1>Recurring internal findings</h1>"},
 }
 
 func TestRoutesOK(t *testing.T) {
@@ -873,5 +884,49 @@ func TestCostAndReviewStatsShowDecisionsAPI(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Fatalf("/review/stats lacks %q", want)
 		}
+	}
+}
+
+func TestRecurringPageRendersRanking(t *testing.T) {
+	r := seededReader()
+	row := logsstore.RecurringRow{WindowsPerDay: 12.5}
+	row.Key = "v7:abc"
+	row.Visibility = logsstore.VisibilityOperator
+	row.Systems = 3
+	row.Wording.Title = "Reports API keeps failing"
+	row.Modules = []string{"nethvoice"}
+	row.Evidence = []string{"reports-api.service: Failed"}
+	r.recurring = []logsstore.RecurringRow{row}
+	h := newTestServer(t, r, fakeRuntime{})
+
+	body := get(t, h, "/recurring?days=14").Body.String()
+	for _, want := range []string{
+		"Reports API keeps failing", "nethvoice", "12.5", "reports-api.service: Failed",
+		`/review?key=v7%3aabc`, `<option value="14" selected>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("recurring page missing %q, got:\n%s", want, body)
+		}
+	}
+	two := time.Duration(time.Now().UnixMilli()-r.recurSince) * time.Millisecond
+	if two < 13*24*time.Hour || two > 15*24*time.Hour {
+		t.Fatalf("days=14: since is %v ago", two)
+	}
+
+	// An absent or unknown value falls back to 7 days.
+	for _, target := range []string{"/recurring", "/recurring?days=bogus", "/recurring?days=365"} {
+		body := get(t, h, target).Body.String()
+		week := time.Duration(time.Now().UnixMilli()-r.recurSince) * time.Millisecond
+		if week < 6*24*time.Hour || week > 8*24*time.Hour {
+			t.Fatalf("GET %s: since is %v ago, want ~7d", target, week)
+		}
+		if !strings.Contains(body, `<option value="7" selected>`) {
+			t.Fatalf("GET %s: window not reset to 7 days", target)
+		}
+	}
+
+	r.recurring = nil
+	if body := get(t, h, "/recurring").Body.String(); !strings.Contains(body, "no internal class was seen") {
+		t.Fatalf("empty state missing, got:\n%s", body)
 	}
 }

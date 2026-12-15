@@ -191,6 +191,70 @@ func (s *Store) ListClasses(ctx context.Context, f ClassFilter) ([]ClassRow, err
 	return out, nil
 }
 
+// RecurringRow is one class on /recurring. Systems and Findings count only
+// the class's findings seen since the page's cutoff.
+type RecurringRow struct {
+	ClassRow
+	// WindowsPerDay adds up, over those findings, each one's
+	// occurrence_count (the analysis windows it was seen in) divided by its
+	// age in days, floored at one day. It is a lifetime average: no daily
+	// counts are stored, so a finding heavy long ago and light now still
+	// scores high.
+	WindowsPerDay float64
+}
+
+// RecurringInternal returns the internal classes with at least one finding
+// seen since since, ranked for someone deciding what to fix: the class seen
+// on the most systems first, then the most frequent, then the most recent.
+// No limit: the window already bounds it to what is still happening. A
+// finding's age is floored at one day, so one seen in a single window does
+// not divide by zero.
+func (s *Store) RecurringInternal(ctx context.Context, since int64) ([]RecurringRow, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT `+classSelect+`, r.systems, r.findings, r.per_day
+		FROM (
+			SELECT class_key,
+			       count(DISTINCT system_id) AS systems,
+			       count(*) AS findings,
+			       sum(occurrence_count * CAST(? AS REAL) / max(?, last_seen - first_seen)) AS per_day
+			FROM findings WHERE last_seen >= ? AND class_key IS NOT NULL
+			GROUP BY class_key
+		) r
+		JOIN finding_classes c ON c.class_key = r.class_key
+		LEFT JOIN class_texts t ON t.class_key = c.class_key
+		WHERE c.visibility = ?
+		ORDER BY r.systems DESC, r.per_day DESC, c.last_seen DESC, c.class_key
+	`, dayMillis, dayMillis, since, VisibilityOperator)
+	if err != nil {
+		return nil, fmt.Errorf("store: recurring internal: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := []RecurringRow{}
+	for rows.Next() {
+		var r RecurringRow
+		if err := scanClass(rows, &r.Class, &r.Systems, &r.Findings, &r.WindowsPerDay); err != nil {
+			return nil, fmt.Errorf("store: scan recurring class: %w", err)
+		}
+		r.Wording = r.Text.Customer()
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: recurring internal: %w", err)
+	}
+	classes := make([]ClassRow, len(out))
+	for i := range out {
+		classes[i] = out[i].ClassRow
+	}
+	if err := s.attachClassDetails(ctx, classes); err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].ClassRow = classes[i]
+	}
+	return out, nil
+}
+
 // attachClassDetails fills Titles, Severity, Summary, SuggestedAction,
 // Modules and Evidence -- and the latest finding's text into any field of
 // Wording the class wording leaves empty -- for rows in two bounded queries,

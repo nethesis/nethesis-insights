@@ -40,6 +40,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -68,6 +69,7 @@ type Reader interface {
 	ResolveNodesFleet(ctx context.Context, findings []model.Finding) error
 	ListTemplates(ctx context.Context, systemID string, limit int) ([]logsstore.TemplateRow, error)
 	ListClasses(ctx context.Context, f logsstore.ClassFilter) ([]logsstore.ClassRow, error)
+	RecurringInternal(ctx context.Context, since int64) ([]logsstore.RecurringRow, error)
 	ClassStats(ctx context.Context) ([]logsstore.ClassStatsRow, error)
 	ListClassDecisions(ctx context.Context, limit int) ([]logsstore.ClassDecision, error)
 	DecisionStats(ctx context.Context) ([]logsstore.DecisionStatsRow, error)
@@ -152,6 +154,7 @@ var nav = []chrome.NavGroup{
 		{Key: "review", Path: "/review", Label: "Queue"},
 		{Key: "review-stats", Path: "/review/stats", Label: "Stats"},
 		{Key: "review-audit", Path: "/review/audit", Label: "Audit"},
+		{Key: "recurring", Path: "/recurring", Label: "Recurring"},
 	}},
 	{Pages: []chrome.NavPage{
 		{Key: "systems", Path: "/systems", Label: "Systems"},
@@ -169,6 +172,7 @@ var pages = []string{
 	"index.html", "systems.html", "analyses.html",
 	"gate.html", "cost.html", "templates.html", "status.html",
 	"review.html", "review-stats.html", "review-audit.html",
+	"recurring.html",
 }
 
 type server struct {
@@ -202,6 +206,8 @@ func NewServer(r Reader, w Writer, rt Runtime, cfg chrome.Config) (http.Handler,
 		"moreNodes":       moreNodes,
 		"moreModules":     moreModules,
 		"suggestionLabel": suggestionLabel,
+		"perDay":          perDay,
+		"add1":            func(i int) int { return i + 1 },
 	}
 
 	base, err := chrome.New(cfg)
@@ -282,6 +288,8 @@ func (s *server) route(w http.ResponseWriter, r *http.Request) {
 		s.handleReviewStats(w, r)
 	case "/review/audit":
 		s.handleReviewAudit(w, r)
+	case "/recurring":
+		s.handleRecurring(w, r)
 	default:
 		// net/http's ServeMux treats "/" as a subtree covering every
 		// unmatched path; because we only ever register "/" itself here and
@@ -634,5 +642,50 @@ func (s *server) handleTemplates(w http.ResponseWriter, r *http.Request) {
 		PageData:  s.chrome.PageData(r, "templates"),
 		Templates: templates,
 		System:    systemID,
+	})
+}
+
+// recurringWindows is the enumerated set of ?days= values /recurring
+// accepts; anything else falls back to the first.
+var recurringWindows = []int{7, 14, 30}
+
+// resolveRecurringWindow maps a ?days= value to one of recurringWindows,
+// returning it and the cutoff in unix millis.
+func resolveRecurringWindow(v string, now time.Time) (int, int64) {
+	days := recurringWindows[0]
+	for _, d := range recurringWindows {
+		if v == strconv.Itoa(d) {
+			days = d
+		}
+	}
+	return days, now.Add(-time.Duration(days) * 24 * time.Hour).UnixMilli()
+}
+
+// perDay renders RecurringRow.WindowsPerDay with one decimal.
+func perDay(v float64) string {
+	return strconv.FormatFloat(v, 'f', 1, 64)
+}
+
+type recurringPageData struct {
+	chrome.PageData
+	Rows    []logsstore.RecurringRow
+	Days    int
+	Windows []int
+}
+
+// handleRecurring shows the internal classes still being seen, the widest
+// and most frequent first -- the list to pick bugs to file from.
+func (s *server) handleRecurring(w http.ResponseWriter, r *http.Request) {
+	days, since := resolveRecurringWindow(r.URL.Query().Get("days"), time.Now())
+	rows, err := s.reader.RecurringInternal(r.Context(), since)
+	if err != nil {
+		s.chrome.StoreError(w, "recurring", err)
+		return
+	}
+	s.chrome.Render(w, "recurring.html", recurringPageData{
+		PageData: s.chrome.PageData(r, "recurring"),
+		Rows:     rows,
+		Days:     days,
+		Windows:  recurringWindows,
 	})
 }

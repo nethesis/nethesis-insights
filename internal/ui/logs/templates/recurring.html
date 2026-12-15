@@ -1,0 +1,46 @@
+<!--
+Copyright (C) 2026 Nethesis S.r.l.
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+{{define "content"}}
+<h1>Recurring internal findings</h1>
+<p><small>Internal classes seen in the chosen period, the ones on the most systems first, then the most
+frequent. <strong>Windows per day</strong> averages each finding over its whole life, so a problem that
+was heavy long ago still ranks high.</small></p>
+
+<form method="get">
+<fieldset role="group">
+<select name="days">
+{{$sel := .Days}}
+{{range .Windows}}<option value="{{.}}"{{if eq $sel .}} selected{{end}}>last {{.}} days</option>{{end}}
+</select>
+<button type="submit">Filter</button>
+</fieldset>
+</form>
+
+<figure class="overflow-auto">
+<table class="striped">
+<thead>
+<tr><th scope="col" class="num">#</th><th scope="col">Class</th><th scope="col">Module</th><th scope="col">Severity</th><th scope="col" class="num">Systems</th><th scope="col" class="num">Windows per day</th><th scope="col">First seen</th><th scope="col">Last seen</th></tr>
+</thead>
+<tbody>
+{{range $i, $r := .Rows}}
+{{$name := $r.Wording.Title}}{{if and (not $name) $r.Titles}}{{$name = index $r.Titles 0}}{{end}}
+<tr>
+<td class="num">{{add1 $i}}</td>
+<td><a href="{{$.Base}}/review?key={{$r.Key}}" title="{{$r.Key}}">{{if $name}}{{$name}}{{else}}{{short $r.Key 16}}{{end}}</a>
+{{with $r.Evidence}}<div class="evidence mono"><small>{{truncate (index . 0) 160}}</small></div>{{end}}</td>
+<td class="mono">{{if $r.Modules}}{{moduleLabel (index $r.Modules 0)}}{{with moreModules $r.Modules}} +{{.}}{{end}}{{else}}&mdash;{{end}}</td>
+<td>{{if $r.Severity}}{{$r.Severity}}{{else}}&mdash;{{end}}</td>
+<td class="num">{{$r.Systems}}</td>
+<td class="num">{{perDay $r.WindowsPerDay}}</td>
+<td>{{fmtTime $r.FirstSeen}}</td>
+<td>{{fmtAgo $r.LastSeen}}</td>
+</tr>
+{{else}}
+<tr><td colspan="8">no internal class was seen in this period</td></tr>
+{{end}}
+</tbody>
+</table>
+</figure>
+{{end}}

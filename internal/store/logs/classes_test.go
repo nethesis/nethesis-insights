@@ -681,3 +681,70 @@ func TestExistingClassesSeesEveryVisibility(t *testing.T) {
 		t.Fatalf("expected nothing for no keys, got %v", empty)
 	}
 }
+
+// setFindingSpan rewrites one finding's lifetime and window count, which
+// UpsertFinding derives from the clock.
+func setFindingSpan(t *testing.T, s *Store, fingerprint string, first, last int64, count int) {
+	t.Helper()
+	if _, err := s.db.ExecContext(context.Background(),
+		`UPDATE findings SET first_seen = ?, last_seen = ?, occurrence_count = ? WHERE fingerprint = ?`,
+		first, last, count, fingerprint); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// /recurring lists internal classes still being seen, the widest first, then
+// the most frequent; only the findings seen since the cutoff count.
+func TestRecurringInternalRanksStillRecurringInternalClasses(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	const day = int64(86_400_000)
+	since := 10 * day
+	seed := func(sys, fp, class string, first, last int64, count int) {
+		seedClassFinding(t, s, sys, fp, class, "low", class, false, first)
+		setFindingSpan(t, s, fp, first, last, count)
+	}
+	// two systems, 2 windows each over one day: 4 per day
+	seed("sys1", "fp-w1", "v3:wide", 10*day, 11*day, 2)
+	seed("sys2", "fp-w2", "v3:wide", 10*day, 11*day, 2)
+	// one system, 100 windows over ten days; sys3 stopped before the cutoff
+	seed("sys1", "fp-b1", "v3:busy", 1*day, 11*day, 100)
+	seed("sys3", "fp-b3", "v3:busy", 1*day, 2*day, 500)
+	// seen once: its age floors at one day
+	seed("sys1", "fp-f1", "v3:flat", 11*day, 11*day, 3)
+	// internal, but not seen since the cutoff
+	seed("sys1", "fp-o1", "v3:old", 1*day, 9*day, 50)
+	// in the window, but not internal
+	seed("sys1", "fp-p1", "v3:pending", 10*day, 11*day, 9)
+	seed("sys1", "fp-c1", "v3:customer", 10*day, 11*day, 9)
+	seed("sys1", "fp-d1", "v3:dismissed", 10*day, 11*day, 9)
+	for _, k := range []string{"v3:wide", "v3:busy", "v3:flat", "v3:old"} {
+		mustDo(t, s.SetClassVisibility(ctx, k, VisibilityOperator, "op", 12*day))
+	}
+	mustDo(t, s.SetClassVisibility(ctx, "v3:customer", VisibilityCustomer, "op", 12*day))
+	mustDo(t, s.SetClassVisibility(ctx, "v3:dismissed", VisibilityDismissed, "op", 12*day))
+
+	rows, err := s.RecurringInternal(ctx, since)
+	mustDo(t, err)
+	type got struct {
+		key     string
+		systems int
+		rate    float64
+	}
+	var all []got
+	for _, r := range rows {
+		all = append(all, got{r.Key, r.Systems, r.WindowsPerDay})
+	}
+	want := []got{{"v3:wide", 2, 4}, {"v3:busy", 1, 10}, {"v3:flat", 1, 3}}
+	if len(all) != len(want) {
+		t.Fatalf("rows: got %+v, want %+v", all, want)
+	}
+	for i := range want {
+		if all[i] != want[i] {
+			t.Fatalf("row %d: got %+v, want %+v (all %+v)", i, all[i], want[i], all)
+		}
+	}
+	if rows[0].Wording.Title != "v3:wide" {
+		t.Fatalf("wording: %+v", rows[0].Wording)
+	}
+}
