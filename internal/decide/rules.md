@@ -1,4 +1,4 @@
-# Review rules (draft 9)
+# Review rules (draft 10)
 
 Labels: customer = send to the customer; internal = keep for Nethesis;
 dismiss = nobody needs to act. Rules are checked in order; the first that
@@ -14,8 +14,9 @@ G2. Development problems the customer cannot act on are internal: bugs in
     our code, problems in the configuration we ship, our own plumbing and
     infrastructure (I1-I5). A program describing its own internals without
     reporting an error, or warning about something that does not change
-    how it behaves, is not a problem: D14. Exception: failing Mattermost
-    searches are dismissed (D2).
+    how it behaves, is not a problem: D14. Exceptions: failing Mattermost
+    searches (D2), media-stream reports from rtpengine (D21) and Asterisk
+    assertions (D22) are dismissed.
 G3. Configuration errors the administrator can fix go to the customer
     (C4, C6).
 G4. Temporary faults are never sent to the customer. A single request that
@@ -64,11 +65,12 @@ I2. Our infrastructure: the rclone backup gateway (every rclone-gateway
     (Redis), monitoring/Prometheus/alert delivery, Loki queries made by our
     collector. (A Loki query that timed out: D13.)
 I3. The NethVoice proxy failing in itself: kamailio or rtpengine not
-    starting, the media proxy unavailable, Redis unreachable, codec,
-    transcoding or SRTP crypto negotiation problems. (Parse, TLS and
-    connection errors caused by outside traffic: D10.)
+    starting. (Redis or rtpengine lost while they restart: D7. Parse, TLS,
+    connection and dispatcher errors caused by outside traffic: D10.
+    Codec, transcoding and SRTP reports about the calls' media: D21.)
 I4. Our own plumbing failing: the satellite database and transcription
-    (MQTT, helper missing, deadlock), report and queue-statistic jobs,
+    (MQTT, helper missing, deadlock), report and queue-statistic jobs (a
+    timer that fails to start while FreePBX restarts: D7),
     broken or disabled FreePBX modules, default ARI credentials, sound-file
     conflicts, a product logging personal data or passwords; one of our
     components down or refusing connections (Asterisk not connected, the
@@ -96,7 +98,10 @@ D3. Expected setup noise: domain binding warnings, "trust" authentication at
     initdb, Apache ServerName, outdated TimescaleDB, deprecated functions or
     syntax outside our shipped configuration, empty FreePBX profile/operator
     config, HTTP/2 inactive, module signature checking disabled, "not
-    running as root" firewall warnings, [DEV] debug lines in the proxy.
+    running as root" firewall warnings, [DEV] debug lines in the proxy,
+    Redis "Memory overcommit must be enabled" (a host kernel setting),
+    rspamd action override notices ("action ... has been already
+    registered with priority", "action ... has no threshold being set").
 D4. Phone provisioning requests for unknown models (patterns.d template not
     found).
 D5. Dovecot master-user (impersonated) logins, whether they succeed or
@@ -104,7 +109,13 @@ D5. Dovecot master-user (impersonated) logins, whether they succeed or
 D6. Aborted MariaDB connections, CTI socket resets, listener-leak warnings.
 D7. A service that failed while stopping or will be restarted: a single
     generic "X.service: Failed with result 'exit-code'" line, or a process
-    killed by systemd at stop.
+    killed by systemd at stop; the NethVoice proxy losing Redis or
+    rtpengine for a moment while they restart (ndb_redis "Unable to
+    reconnect", rtpengine "no available proxies", "proxy did not respond
+    to ping"); a NethVoice timer failing to start while FreePBX restarts
+    ("Reset scheduled NethVoice queue statistics", "Retry and delete
+    failed satellite transcriptions recording"). "Generate reports"
+    failing to start stays I4.
 D8. Dovecot authentication errors "auth: Error: plain(...): user ... found
     from any userdbs".
 D9. Steps skipped with "fork/exec ... permission denied" during an action.
@@ -113,7 +124,10 @@ D10. NethVoice proxy (kamailio) errors caused by outside traffic, broken
     headers, TLS handshake errors and full TLS write buffers, connection
     errors (reset, refused, no route, timeout, branch limit), SIP hostnames
     that do not resolve, dialogs not found, topos warnings about record
-    routing, failures to store a dialog record, and protocol/port mismatch
+    routing, failures to store a dialog record, dispatcher failures
+    ("DISPATCHER_FAILURE", "no further destinations to set", "timeout
+    with no reply": a phone gone offline or NethVoice not answering), and
+    protocol/port mismatch
     warnings ("get_send_socket2(): protocol/port mismatch (forced tls:...,
     to udp:...)"). Exception: a SIP header
     carrying an attack payload, such as SQL injection (OR '1'='1'), is an
@@ -146,3 +160,16 @@ D20. A program falling back to a default because an optional setting is
     not set ("SATELLITE_PGSQL_HOST not set; defaulting to ..."), when
     nothing says the default failed. A setting left empty that turns a
     feature off is still C6.
+D21. Media-stream reports from rtpengine: they describe the calls' own
+    audio, from phones and trunks, not a fault of the proxy. "SRTP/SRTCP
+    output wanted, but no crypto suite was negotiated", "Failed to parse
+    a=crypto attribute", SRTP/SRTCP packets that fail authentication or
+    are too short, RTP packets with an unknown payload type, "Too many
+    packets in UDP receive queue", "no codec handler present", "List of
+    codecs empty".
+D22. Asterisk's own assertions ("FRACK!, Failed assertion Excessive
+    refcount ... in sorcery_config_retrieve_id"): an Asterisk bug, fixed
+    by an Asterisk release, not by us.
+D23. Credentials or tokens that expire and are renewed on their own
+    (NethCTI "wrong nullCallPeriod from nethvoice report: Token is
+    expired").

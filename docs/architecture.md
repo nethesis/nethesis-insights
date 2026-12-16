@@ -2464,7 +2464,14 @@ setting that is not set (D20); and kamailio's protocol/port mismatch
 warnings as proxy noise (D10). Draft 9 (`r9`, the same day) takes back two
 of draft 8's dismissals: every rclone-gateway error and every Webtop Smack
 error or warning are internal (I2, I1), explicitly, so the timeout and
-temporary-fault rules do not catch them; D16 and D18 are gone. Each bump re-asks every pending class once. Asked
+temporary-fault rules do not catch them; D16 and D18 are gone. Draft 10
+(`r10`, 2026-12-16) dismisses what the product teams closed as not
+fixable on their side: rtpengine's reports about the calls' own media
+(D21), Asterisk's own assertions (D22), tokens renewed on their own
+(D23), kamailio dispatcher failures (D10), the proxy losing Redis or
+rtpengine while they restart and NethVoice timers failing while FreePBX
+restarts (D7), Redis's memory-overcommit warning and rspamd's action
+override notices (D3); I3 keeps only the proxy not starting. Each bump re-asks every pending class once. Asked
 with no precedents (zero-shot) it was worse: 12% wrong instead of 6%. Most of
 the rules below exist so that every automatic decision stays undoable and
 the rewritten rules still get measured.
