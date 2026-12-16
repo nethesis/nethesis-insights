@@ -713,7 +713,9 @@ load-bearing:
    feed on the same pass it leaves the table. `ListBlocklistIPs` is uncapped
    on purpose: capping it would leave an allowlisted row in the table until it
    drifted inside the feed's cap, and the operator UI lists the table itself.
-6. `PruneThreatEvents(now - THREAT_EVENT_RETENTION)`. Nothing is rolled up
+6. `PruneThreatEvents(now - THREAT_EVENT_RETENTION)`, in batches of 5000
+   rows with the write lock released between them, so the pass after a
+   retention cut does not stall ingest for minutes. Nothing is rolled up
    first: `/stats` counts the retained events directly, so threat history is
    exactly the retention window. A `threat_daily_stats` rollup used to run
    here and was removed — recomputed every pass while this prune cut mid-day,

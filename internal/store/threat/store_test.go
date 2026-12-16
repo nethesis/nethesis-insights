@@ -627,3 +627,40 @@ func TestRegularSystemsNeedsSeveralDaysInTheWindow(t *testing.T) {
 		t.Fatalf("RegularSystems = %d, want 2 (regular, edge)", n)
 	}
 }
+
+// Shortening THREAT_EVENT_RETENTION makes the next pass delete days of
+// events at once. One DELETE would hold the write lock for minutes, and every
+// ingest write queued behind it would pass THREAT_QUEUE_TIMEOUT and be lost.
+// The prune must go in batches, keep what is inside retention, and count
+// every row it removed.
+func TestPruneThreatEventsDeletesInBatches(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	defer func(n int) { pruneBatchSize = n }(pruneBatchSize)
+	pruneBatchSize = 3
+
+	cutoff := time.Date(2026, 8, 20, 0, 0, 0, 0, time.UTC).UnixMilli()
+	var old []model.ThreatEvent
+	for i := 0; i < 10; i++ {
+		old = append(old, threatEvent(fmt.Sprintf("203.0.113.%d", i), "s", cutoff-int64(i+1)*1000, 1))
+	}
+	keep := []model.ThreatEvent{threatEvent("198.51.100.1", "s", cutoff, 1)}
+	if _, _, err := s.InsertThreatEvents(ctx, "sys-a", append(old, keep...)); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+
+	n, err := s.PruneThreatEvents(ctx, cutoff)
+	if err != nil {
+		t.Fatalf("PruneThreatEvents: %v", err)
+	}
+	if n != 10 {
+		t.Fatalf("pruned %d rows, want 10", n)
+	}
+	left, err := s.ListThreatEvents(ctx, "", "", 0)
+	if err != nil {
+		t.Fatalf("ListThreatEvents: %v", err)
+	}
+	if len(left) != 1 || left[0].AttackerIP != "198.51.100.1" {
+		t.Fatalf("left %+v, want only the event at the cutoff", left)
+	}
+}

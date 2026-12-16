@@ -840,21 +840,49 @@ func (s *Store) queryBlocklist(ctx context.Context, query string, args ...any) (
 	return result, rows.Err()
 }
 
+// pruneBatchSize bounds how many events one DELETE in PruneThreatEvents
+// removes. A var so the test can prove the loop iterates.
+var pruneBatchSize = 5000
+
 // PruneThreatEvents drops raw events past the retention window. Nothing
 // outlives them: /stats reads the events that are left.
+//
+// It deletes in batches, taking and releasing the write lock once per batch,
+// for the reason internal/store/logs's pruneLoop does: a pass is normally a
+// few minutes of events, but the first pass after THREAT_EVENT_RETENTION is
+// shortened faces days of them -- millions of rows on production -- and one
+// DELETE would hold the lock for minutes while every ingest write queued
+// behind it passed THREAT_QUEUE_TIMEOUT and was lost.
 func (s *Store) PruneThreatEvents(ctx context.Context, olderThan int64) (int, error) {
-	s.db.Lock()
-	defer s.db.Unlock()
-
-	res, err := s.db.ExecContext(ctx, `DELETE FROM threat_events WHERE observed_at < ?`, olderThan)
-	if err != nil {
-		return 0, fmt.Errorf("store: prune threat events: %w", err)
+	total := 0
+	for {
+		s.db.Lock()
+		res, err := s.db.ExecContext(ctx, `
+			DELETE FROM threat_events
+			WHERE id IN (
+				SELECT id FROM threat_events INDEXED BY idx_threat_events_observed
+				WHERE observed_at < ?
+				LIMIT ?
+			)
+		`, olderThan, pruneBatchSize)
+		s.db.Unlock()
+		if err != nil {
+			return total, fmt.Errorf("store: prune threat events: %w", err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return total, fmt.Errorf("store: prune threat events rows: %w", err)
+		}
+		total += int(n)
+		if n < int64(pruneBatchSize) {
+			return total, nil
+		}
+		// Each batch is its own statement, so a cancelled pass keeps what
+		// it already deleted and the next pass carries on.
+		if err := ctx.Err(); err != nil {
+			return total, err
+		}
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return 0, fmt.Errorf("store: prune threat events rows: %w", err)
-	}
-	return int(n), nil
 }
 
 // PruneThreatIngestDaily drops per-system ingest-accounting rows for days
