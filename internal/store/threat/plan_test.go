@@ -5,8 +5,11 @@ package threat
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/nethesis/nethesis-insights/internal/model"
 )
 
 // queryPlan returns SQLite's EXPLAIN QUERY PLAN details for query, one line
@@ -38,8 +41,9 @@ func queryPlan(t *testing.T, s *Store, query string, args ...any) string {
 // GROUP BY a sort, which reads every retained event: on production (seven
 // days, ~10M rows) that held the store's only connection for 40-60 s per
 // query, twice per pass, and the ingest writes queued behind it hit
-// THREAT_QUEUE_TIMEOUT and were dropped. threatd runs no ANALYZE, so the
-// plan an empty test database gets is the plan production gets.
+// THREAT_QUEUE_TIMEOUT and were dropped. The plan is pinned with INDEXED BY
+// rather than left to Optimize's statistics, which are sampled
+// (analysis_limit) and absent until the first pass has run.
 func TestWindowQueriesSearchObservedAt(t *testing.T) {
 	s := newTestStore(t)
 	for name, q := range map[string]string{
@@ -99,3 +103,29 @@ func TestThreatEventsHaveNoSurrogateKey(t *testing.T) {
 	}
 }
 
+// Optimize gathers planner statistics. Without them SQLite guesses, and on
+// production it guessed full scans; INDEXED BY pins the window reads, but
+// every other query is planned from these.
+func TestOptimizeGathersStatistics(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	var events []model.ThreatEvent
+	for i := 0; i < 50; i++ {
+		events = append(events, threatEvent(fmt.Sprintf("203.0.113.%d", i), "s", int64(1000+i), 1))
+	}
+	if _, _, err := s.InsertThreatEvents(ctx, "sys-a", events); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+	if err := s.Optimize(ctx); err != nil {
+		t.Fatalf("Optimize: %v", err)
+	}
+	var n int
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT count(*) FROM sqlite_stat1 WHERE tbl = 'threat_events'`).Scan(&n); err != nil {
+		t.Fatalf("sqlite_stat1: %v", err)
+	}
+	if n == 0 {
+		t.Fatal("no statistics for threat_events after Optimize")
+	}
+}

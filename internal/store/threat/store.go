@@ -867,6 +867,42 @@ func (s *Store) queryBlocklist(ctx context.Context, query string, args ...any) (
 	return result, rows.Err()
 }
 
+// optimizeAnalysisLimit bounds how many rows of each index ANALYZE reads
+// when Optimize decides a table needs fresh statistics. Unbounded, the first
+// run on a table without statistics reads every index in full -- minutes on
+// production, under the write lock. Sampled statistics are all the planner
+// needs to tell a range search from a full scan.
+const optimizeAnalysisLimit = 1000
+
+// Optimize refreshes the planner statistics SQLite has none of by default.
+// Without them it guessed the window reads into full scans; those are now
+// pinned with INDEXED BY, and every other query is planned from these.
+//
+// 0x10002 is the mask SQLite recommends for a long-lived connection: check
+// every table, not only those this connection has queried. It runs on the
+// writer, under the lock, because ANALYZE writes sqlite_stat1; the sampled
+// limit keeps that hold short. threatd calls it at startup and after every
+// consensus pass, and it is a no-op when the statistics are still fresh.
+func (s *Store) Optimize(ctx context.Context) error {
+	s.db.Lock()
+	defer s.db.Unlock()
+
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("store: optimize: %w", err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	// analysis_limit is per connection: set it on the one optimize runs on.
+	if _, err := conn.ExecContext(ctx, fmt.Sprintf("PRAGMA analysis_limit = %d", optimizeAnalysisLimit)); err != nil {
+		return fmt.Errorf("store: optimize: analysis_limit: %w", err)
+	}
+	if _, err := conn.ExecContext(ctx, "PRAGMA optimize = 0x10002"); err != nil {
+		return fmt.Errorf("store: optimize: %w", err)
+	}
+	return nil
+}
+
 // pruneBatchSize bounds how many events one DELETE in PruneThreatEvents
 // removes. A var so the test can prove the loop iterates.
 var pruneBatchSize = 5000

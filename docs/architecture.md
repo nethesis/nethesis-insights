@@ -674,9 +674,13 @@ load-bearing:
 1. `ConsensusCandidates(now - BLOCKLIST_WINDOW)` returns
    `(attacker_ip, scenario, system_id)` triples. The query, like
    `ActiveSystems` after it, names `INDEXED BY idx_threat_events_observed`:
-   threatd runs no `ANALYZE`, and without statistics SQLite walks the
-   dedup index to skip a sort, reading the whole retention instead of the
-   window. On production that took 40–60 s per query on what was then the
+   without statistics SQLite walks the dedup index to skip a sort, reading
+   the whole retention instead of the window. threatd now gathers
+   statistics (`Store.Optimize`, `PRAGMA optimize` with a sampled
+   `analysis_limit`, at startup and after every pass, logged and never
+   fatal), but the plan stays pinned: statistics are sampled and absent
+   until the first run, and these two reads are the ones that must never
+   regress. On production that took 40–60 s per query on what was then the
    store's only connection, so ingest writes queued behind it passed
    `THREAT_QUEUE_TIMEOUT` and were dropped. Reads now run on the read pool
    (see "Data model and storage"), but the plan still matters: a walk that

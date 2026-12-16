@@ -292,6 +292,7 @@ func main() {
 		slog.Error("failed to init store", "error", err)
 		os.Exit(1)
 	}
+	optimize(ctx, s, 0)
 
 	// One registry for the whole process: /metrics on the API mux exposes
 	// everything registered into it. consensusName is named once and
@@ -430,7 +431,9 @@ func main() {
 	// five minutes with a database full of promoted entries.
 	consensusCtx, stopConsensus := context.WithCancel(context.Background())
 	consensusDone := svc.RunPassLoop(consensusCtx, consensusName,
-		svc.Then(consensus, threatGauges(s, snapshot, basicSnapshot, storeGauges)), consensusInterval, passMetrics)
+		svc.Then(svc.Then(consensus, threatGauges(s, snapshot, basicSnapshot, storeGauges)),
+			func(ctx context.Context, now int64) error { optimize(ctx, s, now); return nil }),
+		consensusInterval, passMetrics)
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
@@ -480,6 +483,16 @@ const (
 	regularMinDays    = 2
 	regularWindow     = regularWindowDays * 24 * time.Hour
 )
+
+// optimize refreshes the store's planner statistics, at startup and after
+// every consensus pass. A failure is logged and never fails the pass, the
+// same as the pass's other housekeeping: stale statistics cost speed, a
+// failed pass costs a feed refresh.
+func optimize(ctx context.Context, s *threatstore.Store, _ int64) {
+	if err := s.Optimize(ctx); err != nil {
+		slog.Error("threatd: optimize failed", "error", err)
+	}
+}
 
 // threatGauges refreshes threatd's database-derived gauges after each
 // consensus pass: the systems reporting now, from the store, and each
