@@ -2473,7 +2473,16 @@ rtpengine while they restart and NethVoice timers failing while FreePBX
 restarts (D7), Redis's memory-overcommit warning and rspamd's action
 override notices (D3); I3 keeps only the proxy not starting. Draft 11
 (`r11`, the same day) dismisses Loki queries too large for Loki's own
-limits ("received message larger than max", D24). Each bump re-asks every pending class once. Asked
+limits ("received message larger than max", D24). Draft 12 (`r12`, the
+same day) comes from a review of the whole queue: it dismisses podman
+scopes whose process already exited (D25), phones that do not answer a
+reload request (D26), satellite reading a variable of a call that already
+ended (D27) and actions refused by their own input check (D28); sends a
+phonebook source the administrator configured and an AI key they entered
+that is rejected to the customer (C2, C4); keeps dropped NethVoice push
+notifications (I5), the satellite AI model failing (I4) and the
+Falconieri RPS gateway (I2) internal; and adds examples to D2, D10, D13,
+D14 and D19. Each bump re-asks every pending class once. Asked
 with no precedents (zero-shot) it was worse: 12% wrong instead of 6%. Most of
 the rules below exist so that every automatic decision stays undoable and
 the rewritten rules still get measured.

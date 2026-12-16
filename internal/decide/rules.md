@@ -1,4 +1,4 @@
-# Review rules (draft 11)
+# Review rules (draft 12)
 
 Labels: customer = send to the customer; internal = keep for Nethesis;
 dismiss = nobody needs to act. Rules are checked in order; the first that
@@ -16,8 +16,8 @@ G2. Development problems the customer cannot act on are internal: bugs in
     reporting an error, or warning about something that does not change
     how it behaves, is not a problem: D14. Exceptions: failing Mattermost
     searches (D2), media-stream reports from rtpengine (D21), Asterisk
-    assertions (D22) and Loki queries too large for Loki (D24) are
-    dismissed.
+    assertions (D22), Loki queries too large for Loki (D24) and podman
+    scopes whose process already exited (D25) are dismissed.
 G3. Configuration errors the administrator can fix go to the customer
     (C4, C6).
 G4. Temporary faults are never sent to the customer. A single request that
@@ -35,7 +35,9 @@ C1. The machine itself is in trouble: a crash with a core dump (any process,
 C2. A feature the customer configured or relies on stopped: host or module
     updates failed, subscription check failed, PhoneHome failed, a backup or
     a scheduled job of a customer feature failed to start (backup timers, CDR
-    cleanup, calendar sync, phonebook sync).
+    cleanup, calendar sync, phonebook sync); a phonebook source the
+    administrator configured that cannot be reached (source "custom_N"
+    connection failed).
 C3. Someone is trying to log in or probing: SSH probing or brute force
     (including malformed SSH handshakes), SMTP AUTH failures, SIP
     authentication failures, repeated failed logins to NethVoice, Nextcloud
@@ -45,7 +47,9 @@ C3. Someone is trying to log in or probing: SSH probing or brute force
 C4. Configuration the administrator must fix: FreePBX notifications
     XTNCONFLICT (conflicting extensions), BADDEST (bad destinations), fax
     users without email; any setting, user or association that points to a
-    user, extension, queue or profile that does not exist.
+    user, extension, queue or profile that does not exist; an AI provider
+    rejecting the API key the administrator entered (invalid key, no
+    credit left) in NethVoice or WebTop.
 C5. A user's mail data or mail rules are broken: corrupted mailbox cache,
     a user's own Sieve script failing, Dovecot out of memory.
 C6. A setting the administrator left empty that disables a feature (e.g. the
@@ -62,7 +66,8 @@ I1. A bug in our code: ReferenceError, TypeError, panic, unhandled
     (Failing Mattermost searches: D2.)
 I2. Our infrastructure: the rclone backup gateway (every rclone-gateway
     error: uploads failing or interrupted, timeouts, names that do not
-    resolve, dropped connections, servers down), the cluster task queue
+    resolve, dropped connections, servers down), the Falconieri RPS
+    gateway (unexpected or empty responses), the cluster task queue
     (Redis), monitoring/Prometheus/alert delivery, Loki queries made by our
     collector. (A Loki query that timed out: D13; one too large for Loki:
     D24.)
@@ -71,7 +76,9 @@ I3. The NethVoice proxy failing in itself: kamailio or rtpengine not
     connection and dispatcher errors caused by outside traffic: D10.
     Codec, transcoding and SRTP reports about the calls' media: D21.)
 I4. Our own plumbing failing: the satellite database and transcription
-    (MQTT, helper missing, deadlock), report and queue-statistic jobs (a
+    (MQTT, helper missing, deadlock), the satellite AI pipeline failing at
+    the AI provider because of the model or request we send (model
+    deprecated or not found), report and queue-statistic jobs (a
     timer that fails to start while FreePBX restarts: D7),
     broken or disabled FreePBX modules, default ARI credentials, sound-file
     conflicts, a product logging personal data or passwords; one of our
@@ -81,7 +88,9 @@ I4. Our own plumbing failing: the satellite database and transcription
     these: D13.
 I5. Capacity limits in a product we ship: Apache MaxRequestWorkers, PHP-FPM
     pool busy, database "too many connections", database buffer pool too
-    small. A request that timed out is not one of these: D13.
+    small, NethVoice push notifications dropped because too many
+    deliveries are in flight. A request that timed out is not one of
+    these: D13.
 I6. Deprecated functions or syntax in the configuration we ship (e.g.
     Traefik rules).
 
@@ -90,12 +99,16 @@ I6. Deprecated functions or syntax in the configuration we ship (e.g.
 D1. Third parties' problems: remote senders' SPF/DKIM/DNS, rspamd DNS or
     Redis lookups, client hostnames that do not resolve, malware rejected,
     suspicious or phished URLs rspamd found in a message it was filtering.
-D2. Normal user actions failing: a call hangup, transfer, pickup, parking or
-    queue action failing; authorization or capability denied to a user;
-    a Nextcloud or OnlyOffice file action failing (an upload interrupted, a
-    move refused, a notice while opening a shared link); a Mattermost
+D2. Normal user actions failing: a call hangup, transfer, pickup, parking,
+    queue action or presence change (e.g. "setting presence "voicemail"")
+    failing; authorization or capability denied to a user
+    (a call from an extension the user does not own); a Nextcloud or
+    OnlyOffice file action failing (an upload interrupted, a move refused,
+    also when the database reports a duplicate file-cache entry, a notice
+    while opening a shared link); a Mattermost
     search failing on what the user typed (PostgreSQL "syntax error in
-    tsquery").
+    tsquery"); a NethCTI request refused because its parameters are wrong
+    ("wrong parameters").
 D3. Expected setup noise: domain binding warnings, "trust" authentication at
     initdb, Apache ServerName, outdated TimescaleDB, deprecated functions or
     syntax outside our shipped configuration, empty FreePBX profile/operator
@@ -128,21 +141,23 @@ D10. NethVoice proxy (kamailio) errors caused by outside traffic, broken
     that do not resolve, dialogs not found, topos warnings about record
     routing, failures to store a dialog record, dispatcher failures
     ("DISPATCHER_FAILURE", "no further destinations to set", "timeout
-    with no reply": a phone gone offline or NethVoice not answering), and
-    protocol/port mismatch
-    warnings ("get_send_socket2(): protocol/port mismatch (forced tls:...,
-    to udp:...)"). Exception: a SIP header
+    with no reply": a phone gone offline or NethVoice not answering),
+    protocol/port mismatch warnings ("get_send_socket2(): protocol/port
+    mismatch (forced tls:..., to udp:...)"), and sends to a transport the
+    proxy does not listen on ("msg_send_buffer(): unknown proto", even at
+    CRITICAL). Exception: a SIP header
     carrying an attack payload, such as SQL injection (OR '1'='1'), is an
     attack (G1, C3).
 D13. Requests that timed out, even between our own components: backend or
     upstream timeouts, preview or conversion timeouts, module metrics
-    exports, history fetches ("context deadline exceeded"), and every Loki
-    query that timed out, whoever made it.
+    exports, history fetches ("context deadline exceeded"), every Loki
+    query that timed out, whoever made it, and kamailio routes that were
+    slow but finished ("execution took too long").
 D14. Internal details that do not explicitly report an error: a program
     describing its own state, configuration or internal steps, even at
     error priority, when the message itself does not say that something
     failed or is wrong (e.g. rspamd "map has no urls to be loaded: empty
-    list"); runtime warnings that do not change how the program behaves
+    list", NethCTI "getting sha1 password of freepbx admin user"); runtime warnings that do not change how the program behaves
     (e.g. unbound "so-sndbuf ... was not granted").
 D15. TLS failures on incoming mail: Postfix or rspamd failing to set up
     TLS with a remote host while handling incoming mail (no shared cipher
@@ -157,7 +172,8 @@ D17. Warnings at priority 4 (<4>) or lower that the administrator can do
     whatever its priority.
 D19. Transient rspamd errors that pass on their own, such as lost
     heartbeats from a worker ("rspamd_main_heartbeat_cb: lost ... heartbeat
-    from worker type hs_helper").
+    from worker type hs_helper"), a neural network skipping a training
+    round ("cannot learn ... locked for learning").
 D20. A program falling back to a default because an optional setting is
     not set ("SATELLITE_PGSQL_HOST not set; defaulting to ..."), when
     nothing says the default failed. A setting left empty that turns a
@@ -178,3 +194,16 @@ D23. Credentials or tokens that expire and are renewed on their own
 D24. Loki queries too large for Loki's own limits: gRPC "received message
     larger than max" (ResourceExhausted), and the dropped scheduler or
     frontend connections ("EOF") that come with it.
+D25. systemd failing to start a podman scope because its process already
+    exited ("Failed to add PIDs to scope's control group: No such
+    process", result 'resources'): a short-lived exec or healthcheck
+    racing systemd, nothing failed.
+D26. A phone that does not answer NethCTI's request to reload its
+    configuration ("error sending HTTP POST req to reload config of
+    physical phone"): the phone is off, unplugged or refuses the request.
+D27. Satellite failing to read a variable of a call that already ended or
+    was never answered ("ARI variable request failed ... Unable to read
+    provided function").
+D28. An NS8 action refused by its own input check ("validation-failed at
+    step .../validate-input.json"): nothing was changed, and the person
+    who ran it saw the error.
