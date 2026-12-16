@@ -42,9 +42,9 @@ func TestStatsCacheDoesNotCacheAFailedFetch(t *testing.T) {
 
 // Two /stats loads inside the TTL must hit the reader once; a load after the
 // TTL must hit it again. That is the whole point of the cache: GROUP BY day,
-// scenario over every retained event holds the store's only connection
-// (SetMaxOpenConns(1)) for its duration, and repeated page loads must not
-// each pay for a fresh scan.
+// scenario over every retained event holds one of the store's two read
+// connections for its duration, and repeated page loads must not each pay
+// for a fresh scan.
 func TestStatsPageCachesDailyTotalsForTheTTL(t *testing.T) {
 	now := testNow
 	clock := func() int64 { return now }

@@ -229,7 +229,7 @@ Each pipeline's binary imports exactly one of `store/*`, `api/*` and `ui/*`;
 | `internal/model` | Wire types (`Bundle`, `Finding`, `Template`, …) and the pure helpers (`SortFindings`, `SeverityRank`) that operate on them. |
 | `internal/platform/auth` | `ForwardAuth` — forwards `Authorization: Basic` to an external validator, with a pepper-hashed TTL cache and fail-closed behaviour. `Validate` takes a service: empty for the plain subscription check, a name for `<base>/service/<name>`, which is both the URL and part of the cache key. Used only by `cmd/authd` now; moved from `internal/auth`. An optional nil-safe `ForwardAuth.Metrics` hook (`CacheHit`, `CacheMiss`, `Upstream`) is fed on every `Validate` call; `cmd/authd` wires it to `metrics.Auth`. |
 | `internal/platform/httpx` | `ClientIP`/`SystemID` (the trusted-proxy boundary every pipeline relies on), `Logging` (the request logger, wrapped around every binary's mux) and `Healthz`. `Logging` takes an optional `MetricsRecorder` (`*metrics.HTTP` satisfies it) and feeds it method/route/status/duration for every request after logging it -- `RouteLabel` derives the metrics label from the matched `net/http` `ServeMux` pattern (`Request.Pattern`), never `r.URL.Path`, so the label set stays the small fixed list of registered routes instead of being unbounded. |
-| `internal/platform/sqlitex` | `Open` — WAL, `busy_timeout=5000`, `SetMaxOpenConns(1)` — plus the write mutex every `store/*` package embeds. |
+| `internal/platform/sqlitex` | `Open` — WAL, `busy_timeout=5000`, one writer connection (`SetMaxOpenConns(1)`) — plus the write mutex every `store/*` package embeds. `OpenWithReaders` adds a `query_only` read pool on the same file, reached through `DB.R()`, which is the writer itself when no pool was opened; threatd's store is the only user. See "Data model and storage". |
 | `internal/platform/metrics` | `NewRegistry(service)`/`Handler` (a per-process `Registry` pairing the raw `*prometheus.Registry` the scrape is gathered from with a `WrapRegistererWithPrefix(service+"_", …)` registerer everything here registers through, plus the `/metrics` handler over it) and typed constructors -- `HTTP` (request count/duration, fed by `httpx.Logging`), `LLM`, `Budget`, `Pass` (satisfies `svc.PassRecorder`), `Auth` (satisfies `auth.Metrics`'s hooks), `IngestQueueFull`, `Results` (a counter with one caller-owned `result` vocabulary: `insightsd_windows_total`, `insightsd_gate_templates_total`, `threatd_events_total`), `RegisterQueueGauges` (GaugeFuncs over `queue.Queue`/`ingestq.Queue[T]`'s already-live `Depth`/`Cap`/`Workers`), `StoreGauges` (database-derived gauges a periodic pass `Set`s and the scrape serves from memory -- see "Metrics"). Every label set is a small closed enumeration -- never `system_id`, a raw path, a scenario, a template or a module, the same cardinality rule "Gate reasons carry no computed values" states for `gate_reasons`. |
 | `internal/platform/ingestq` | Generic bounded work queue (`Queue[T]`, `ErrFull`, a fixed worker pool, `Depth`/`Cap`/`Workers`). Bounds concurrency against a single-writer database; it is not a durability layer and not a latency-hiding one. threatd's ingest is the only user; `internal/queue` (log-pipeline bundles) is deliberately not rebuilt on top of it — see that row. An optional nil-safe `Queue.Metrics.Full` hook (`*metrics.IngestQueueFull` supplies it) counts `ErrFull`, separately from the generic `503` `<svc>_http_requests_total` already records, because it names the specific saturated-queue condition rather than the generic symptom. |
 | `internal/platform/svc` | `Getenv`/`GetenvInt`/`GetenvDuration` and `RunPassLoop` (plus the `Pass` interface it takes, and `Then`, which appends a refresh step to a pass). These were three byte-for-byte-identical copies — in `cmd/threatd/main.go`, `cmd/sizingd/main.go` and, for the loop, `internal/maint` — until this package existed to hold them; see "Consensus pass", "Cohort pass" and "Maintenance pass" below for how each caller uses it. `RunPassLoop` also takes an optional `PassRecorder` (`*metrics.Pass` satisfies it), fed the pass's name, error and duration after every run — the one hook that gives `blocklist consensus`, `sizing cohort` and `log maintenance` their `<svc>_pass_runs_total`/`_pass_duration_seconds`/`_pass_last_success_timestamp_seconds` metrics without each caller wiring its own timing. |
@@ -676,9 +676,12 @@ load-bearing:
    `ActiveSystems` after it, names `INDEXED BY idx_threat_events_observed`:
    threatd runs no `ANALYZE`, and without statistics SQLite walks the
    dedup index to skip a sort, reading the whole retention instead of the
-   window. On production that held the only connection for 40–60 s per
-   query, so ingest writes queued behind it passed `THREAT_QUEUE_TIMEOUT`
-   and were dropped. `TestWindowQueriesSearchObservedAt` pins both plans.
+   window. On production that took 40–60 s per query on what was then the
+   store's only connection, so ingest writes queued behind it passed
+   `THREAT_QUEUE_TIMEOUT` and were dropped. Reads now run on the read pool
+   (see "Data model and storage"), but the plan still matters: a walk that
+   long occupies one of its two connections.
+   `TestWindowQueriesSearchObservedAt` pins both plans.
 2. Go folds them per address into a distinct-system set, a scenario set, a hit
    sum and the latest sighting, and the allowlist is loaded.
 3. Expired entries are deleted — **before** step 4's upsert, not after it.
@@ -722,8 +725,10 @@ load-bearing:
    it re-rolled the oldest day from whatever the prune had left, so every day
    past retention described only its last few minutes. That live scan
    (`GROUP BY day, scenario` with `COUNT(DISTINCT attacker_ip)` over every
-   retained event) is still expensive enough to hold `threatd`'s single
-   SQLite connection for its duration, so `internal/ui/threat` caches it —
+   retained event) took 98 s on production. It runs on the read pool, so
+   it no longer stands between ingest and the writer's connection, but it
+   holds one of the pool's two connections for its duration, so
+   `internal/ui/threat` caches it —
    at most one scan every five minutes, whatever the page traffic, and a
    request arriving mid-refresh blocks on the same cache rather than
    starting a second scan of its own. `ThreatDailyStats` itself takes no row
@@ -808,8 +813,9 @@ counted; its requests still are, in the `requests` sum. A `304` counts
 whatever the method: it confirms the machine holds the current list. That read is bounded to the 30 days the
 page shows (`WHERE day >= ?`, a range on the primary key), never the whole
 retained table: at fleet scale that is about half a million rows, `LIMIT`
-applies only after `GROUP BY` has folded all of them, and the store's one
-connection would stall ingest and the pass for every page render. A
+applies only after `GROUP BY` has folded all of them, and the scan would
+hold one of the store's two read connections, the ones the pass reads on,
+for every page render. A
 machine that called through both base URLs on one day is still one machine
 there.
 
@@ -1310,10 +1316,44 @@ that is a last-one-wins race decided by filename order, not an error.
 
 ## Data model and storage
 
-SQLite via `bun` + `modernc.org/sqlite` (pure Go, no cgo), one file, one
-connection (`SetMaxOpenConns(1)`), WAL mode, `busy_timeout=5000`, writes
-serialized by an in-process mutex — the spec's "single writer" guarantee
-without a goroutine to leak.
+SQLite via `bun` + `modernc.org/sqlite` (pure Go, no cgo), one file per
+pipeline, one writer connection (`SetMaxOpenConns(1)`), WAL mode,
+`busy_timeout=5000`, writes serialized by an in-process mutex — the spec's
+"single writer" guarantee without a goroutine to leak.
+
+insightsd and sizingd read on that same connection. threatd does not: its
+store opens a second pool on the same file (`sqlitex.OpenWithReaders`, two
+connections) and every lock-free read goes through it (`DB.R()`). With one
+connection a read is in the writer's way — on production the `/stats` scan
+held it for 98 s, and ingest writes queued behind it passed
+`THREAT_QUEUE_TIMEOUT` and were lost. In WAL mode a reader on its own
+connection does not block the writer at all.
+
+- **`query_only`, not `mode=ro`.** A read-only connection cannot run WAL
+  recovery or create the `-shm` file; `query_only` keeps an ordinary
+  connection and has SQLite refuse every statement that would change the
+  database, so a write sent to the read pool by mistake fails instead of
+  bypassing the write mutex. The pool sets no `journal_mode`: WAL is stored
+  in the file, and the writer connects first.
+- **Two connections**, for a host with two vCPUs and more retained events
+  than page cache: one heavy operator page and the consensus pass can read
+  side by side. A third read waits in `database/sql` for a free read
+  connection, never in front of ingest.
+- **What stays on the writer**: every write, anything in a transaction, and
+  any read that must be atomic with a write — `UpsertAllowlistRequest`
+  counts a system's pending requests under the write lock, and that count
+  read elsewhere could be raced past.
+- **Reading back a write is safe**: each read is a new WAL read transaction
+  and sees every commit that finished before it began. The consensus pass
+  (expire, upsert, unlist, list) starts each read after the previous write
+  returned, and the operator UI's write routes redirect, so the page that
+  follows is a new request.
+- **A long read still costs something**: while one is open the WAL cannot be
+  checkpointed past the point it started at, so the `-wal` file grows until
+  the read ends. That is disk, not a stalled write.
+
+`TestSlowReadDoesNotStallIngest` and `TestReadsNeverBorrowTheWriter`
+(`internal/store/threat`) fail if a read goes back to the writer.
 
 | Table | Purpose |
 |---|---|

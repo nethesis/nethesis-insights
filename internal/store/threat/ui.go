@@ -14,8 +14,9 @@ import (
 // Threat Shield cross-system reads for the operator UI, kept in a separate
 // file so store.go, the write path used by ingest and consensus, does not
 // balloon -- the same split as internal/store/logs's store.go/ui.go. None of
-// these take the write mutex, every one is bounded, and none of them is on
-// the ingest or consensus path.
+// these take the write mutex, every one is bounded, none of them is on the
+// ingest or consensus path, and every one runs on the read pool (s.db.R()),
+// so however slow a page is it never holds the writer's connection.
 
 // ListBlocklistEntries returns the promoted entries including expired ones
 // not yet swept, newest listing first -- the operator wants to see what just
@@ -59,7 +60,7 @@ func threatEventsQuery(systemID, attackerIP string, limit int) (string, []any) {
 // system and by attacker address -- the "who reported this IP" question.
 func (s *Store) ListThreatEvents(ctx context.Context, systemID, attackerIP string, limit int) ([]ThreatEventRow, error) {
 	query, args := threatEventsQuery(systemID, attackerIP, limit)
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := s.db.R().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("store: list threat events: %w", err)
 	}
@@ -97,10 +98,12 @@ func (s *Store) ListThreatEvents(ctx context.Context, systemID, attackerIP strin
 // top of that cut days short instead of bounding an otherwise-unbounded query,
 // since a retention window a few scenarios wider than 200/7 rows silently lost
 // its oldest kept day mid-scenario. The caller (internal/ui/threat) caches the
-// result instead, since the scan holds the store's only connection for its
-// duration.
+// result instead: the scan is the slowest read in this store (98 s on
+// production) and holds one of the read pool's two connections for its
+// duration. It no longer holds the writer's, which is what used to make
+// ingest writes time out behind it.
 func (s *Store) ThreatDailyStats(ctx context.Context) ([]ThreatDailyRow, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.db.R().QueryContext(ctx, `
 		SELECT observed_at / ?, scenario, COUNT(DISTINCT attacker_ip), SUM(hit_count)
 		FROM threat_events
 		GROUP BY observed_at / ?, scenario
@@ -129,7 +132,7 @@ func (s *Store) ThreatDailyStats(ctx context.Context) ([]ThreatDailyRow, error) 
 // ThreatIngestStats returns the per-day, per-system ingest accounting --
 // what each node contributed and, more usefully, what was dropped and why.
 func (s *Store) ThreatIngestStats(ctx context.Context, limit int) ([]ThreatIngestRow, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.db.R().QueryContext(ctx, `
 		SELECT day, system_id, accepted, duplicates,
 		       dropped_type, dropped_scope, dropped_origin, dropped_bad_ip,
 		       dropped_private_ip, dropped_time, truncated
@@ -179,7 +182,7 @@ type ThreatSystemRow struct {
 // systems that have ever reported, including ones whose every event was
 // dropped or duplicate and therefore never made it into threat_events.
 func (s *Store) ListThreatSystems(ctx context.Context) ([]ThreatSystemRow, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.db.R().QueryContext(ctx, `
 		WITH ingest AS (
 			SELECT system_id,
 			       min(day) AS first_day, max(day) AS last_day,
@@ -266,7 +269,7 @@ type FeedMachineRow struct {
 // rather than LIKE because LIKE ignores ASCII case and would need its own
 // escaping; instr is an exact, case-sensitive substring test.
 func (s *Store) FeedDownloadMachines(ctx context.Context, since int64, prefix string, limit int) ([]FeedMachineRow, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.db.R().QueryContext(ctx, `
 		SELECT g.system_id, g.feed, g.client, g.first_day,
 		       d.last_seen_at, d.last_ip, g.requests, g.downloads, g.not_modified
 		FROM (

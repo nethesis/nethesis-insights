@@ -24,17 +24,39 @@ import (
 
 // Store is Threat Shield's SQLite-backed store: ingest, consensus inputs, the
 // promoted blocklist, allowlist management and the operator UI's reads.
-// Write methods take the shared write mutex (sqlitex.DB.Lock/Unlock); read
-// methods do not.
+//
+// Two pools, and which one a method uses is a correctness decision. Write
+// methods take the shared write mutex (sqlitex.DB.Lock/Unlock) and run on
+// the writer's one connection (s.db), including any read that must be atomic
+// with the write -- UpsertAllowlistRequest's per-system bound is the example.
+// Read methods take no lock and run on the read pool (s.db.R()), so a slow
+// one never sits between an ingest write and the connection it needs. Each
+// read there is a fresh WAL read transaction and sees every commit that
+// finished before it started, which is all the consensus pass and the
+// operator UI rely on: both read only after the write they follow returned.
 type Store struct {
 	db *sqlitex.DB
 }
 
+// readConns is the size of the read pool. Two, for the host this runs on:
+// two vCPUs, and retained events larger than the page cache, so a heavy
+// operator page and the consensus pass can read side by side and a third
+// reader would only compete for the same disk. A third concurrent read
+// waits in database/sql for a free read connection -- never in front of
+// ingest.
+const readConns = 2
+
 // Open opens the Threat Shield database at path with the project's standard
-// SQLite runtime settings (WAL, busy_timeout, a single connection plus the
-// write mutex) -- see internal/platform/sqlitex.
+// SQLite runtime settings (WAL, busy_timeout, a single writer connection
+// plus the write mutex) and a query_only read pool of readConns
+// connections -- see internal/platform/sqlitex.
+//
+// The read pool exists because without it every read borrowed the writer's
+// connection: on production the /stats scan held it for 98 s, and ingest
+// writes queued behind it ran out of THREAT_QUEUE_TIMEOUT and were lost
+// (TestSlowReadDoesNotStallIngest).
 func Open(path string) (*Store, error) {
-	db, err := sqlitex.Open(path)
+	db, err := sqlitex.OpenWithReaders(path, readConns)
 	if err != nil {
 		return nil, fmt.Errorf("threat: open: %w", err)
 	}
@@ -221,16 +243,16 @@ type Counts struct {
 // number of request rows, which can be many per CIDR.
 func (s *Store) Counts(ctx context.Context) (Counts, error) {
 	var c Counts
-	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM threat_events`).Scan(&c.Events); err != nil {
+	if err := s.db.R().QueryRowContext(ctx, `SELECT count(*) FROM threat_events`).Scan(&c.Events); err != nil {
 		return Counts{}, fmt.Errorf("threat: count events: %w", err)
 	}
-	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM threat_blocklist`).Scan(&c.BlocklistEntries); err != nil {
+	if err := s.db.R().QueryRowContext(ctx, `SELECT count(*) FROM threat_blocklist`).Scan(&c.BlocklistEntries); err != nil {
 		return Counts{}, fmt.Errorf("threat: count blocklist entries: %w", err)
 	}
-	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM threat_allowlist`).Scan(&c.AllowlistEntries); err != nil {
+	if err := s.db.R().QueryRowContext(ctx, `SELECT count(*) FROM threat_allowlist`).Scan(&c.AllowlistEntries); err != nil {
 		return Counts{}, fmt.Errorf("threat: count allowlist entries: %w", err)
 	}
-	if err := s.db.QueryRowContext(ctx, `SELECT count(DISTINCT cidr) FROM threat_allowlist_requests`).Scan(&c.PendingRequests); err != nil {
+	if err := s.db.R().QueryRowContext(ctx, `SELECT count(DISTINCT cidr) FROM threat_allowlist_requests`).Scan(&c.PendingRequests); err != nil {
 		return Counts{}, fmt.Errorf("threat: count pending requests: %w", err)
 	}
 	return c, nil
@@ -244,9 +266,10 @@ func (s *Store) Counts(ctx context.Context) (Counts, error) {
 // INDEXED BY, here and in consensusCandidatesQuery: without ANALYZE
 // statistics the planner prefers walking idx_threat_events_dedup to sorting,
 // and that walk reads every retained event rather than the window. On a
-// seven-day production table it held the only connection for 45 s per call
-// and ingest writes queued behind it timed out and were lost
-// (TestWindowQueriesSearchObservedAt).
+// seven-day production table it took 45 s per call, on what was then the
+// store's only connection, and ingest writes queued behind it timed out and
+// were lost (TestWindowQueriesSearchObservedAt). Reads have their own pool
+// now, but a 45 s read still occupies half of it.
 const activeSystemsQuery = `
 	SELECT count(DISTINCT system_id)
 	FROM threat_events INDEXED BY idx_threat_events_observed
@@ -255,7 +278,7 @@ const activeSystemsQuery = `
 
 func (s *Store) ActiveSystems(ctx context.Context, since int64) (int, error) {
 	var n int
-	if err := s.db.QueryRowContext(ctx, activeSystemsQuery, since).Scan(&n); err != nil {
+	if err := s.db.R().QueryRowContext(ctx, activeSystemsQuery, since).Scan(&n); err != nil {
 		return 0, fmt.Errorf("threat: count active systems: %w", err)
 	}
 	return n, nil
@@ -276,7 +299,7 @@ func (s *Store) ActiveSystems(ctx context.Context, since int64) (int, error) {
 // almost none reported again. Requiring a second day leaves those out.
 func (s *Store) RegularSystems(ctx context.Context, sinceDay string, minDays int) (int, error) {
 	var n int
-	if err := s.db.QueryRowContext(ctx, `
+	if err := s.db.R().QueryRowContext(ctx, `
 		SELECT count(*) FROM (
 			SELECT system_id FROM threat_ingest_daily
 			WHERE day >= ?
@@ -530,11 +553,12 @@ type FeedDownloadDayRow struct {
 // The day bound is what keeps this cheap, not the limit: the table holds
 // THREAT_INGEST_RETENTION days of one row per feed and polling system
 // (about half a million at fleet scale), LIMIT applies only after
-// GROUP BY has folded all of them, and the store has one connection, so an
-// unbounded scan stalls ingest and the consensus pass for every /stats
-// render. WHERE day >= ? is a range on the primary key's leading column.
+// GROUP BY has folded all of them, and the read pool is two connections
+// shared with the consensus pass, so an unbounded scan on every /stats
+// render would hold one of them for most of the time. WHERE day >= ? is a
+// range on the primary key's leading column.
 func (s *Store) FeedDownloadStats(ctx context.Context, since int64, limit int) ([]FeedDownloadDayRow, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.db.R().QueryContext(ctx, `
 		SELECT day, feed,
 		       COUNT(DISTINCT CASE WHEN downloads + not_modified > 0 THEN system_id END),
 		       SUM(requests), SUM(downloads), SUM(not_modified)
@@ -593,7 +617,7 @@ const consensusCandidatesQuery = `
 `
 
 func (s *Store) ConsensusCandidates(ctx context.Context, since int64) ([]ThreatCandidateRow, error) {
-	rows, err := s.db.QueryContext(ctx, consensusCandidatesQuery, since)
+	rows, err := s.db.R().QueryContext(ctx, consensusCandidatesQuery, since)
 	if err != nil {
 		return nil, fmt.Errorf("store: consensus candidates: %w", err)
 	}
@@ -626,7 +650,7 @@ func (s *Store) ThreatAllowlist(ctx context.Context, now int64) ([]AllowlistRow,
 }
 
 func (s *Store) queryAllowlist(ctx context.Context, query string, args ...any) ([]AllowlistRow, error) {
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := s.db.R().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("store: threat allowlist: %w", err)
 	}
@@ -729,7 +753,7 @@ func (s *Store) ExpireBlocklist(ctx context.Context, now int64) (int, error) {
 // until it happened to drift inside the feed's cap, and the operator UI
 // lists the table directly.
 func (s *Store) ListBlocklistIPs(ctx context.Context, now int64) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.db.R().QueryContext(ctx, `
 		SELECT attacker_ip FROM threat_blocklist WHERE expires_at > ? ORDER BY attacker_ip
 	`, now)
 	if err != nil {
@@ -810,7 +834,7 @@ func (s *Store) ListBlocklist(ctx context.Context, now int64, limit int) ([]Bloc
 }
 
 func (s *Store) queryBlocklist(ctx context.Context, query string, args ...any) ([]BlocklistRow, error) {
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := s.db.R().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("store: list blocklist: %w", err)
 	}

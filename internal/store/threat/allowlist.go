@@ -141,7 +141,7 @@ func (s *Store) UpsertAllowlistRequest(ctx context.Context, cidr, systemID, reas
 func (s *Store) PendingAllowlistRequests(ctx context.Context, limit int) ([]AllowlistRequestRow, error) {
 	limit = clampLimit(limit)
 
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.db.R().QueryContext(ctx, `
 		SELECT cidr,
 		       COUNT(DISTINCT system_id) AS systems,
 		       MIN(created_at) AS first_at,
@@ -197,7 +197,7 @@ func (s *Store) allowlistRequestReasons(ctx context.Context, forCIDRs []Allowlis
 	// survive the cap are the newest.
 	args = append(args, len(forCIDRs)*maxReasonsPerCIDR)
 
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.db.R().QueryContext(ctx, `
 		SELECT cidr, reason
 		FROM threat_allowlist_requests
 		WHERE reason <> '' AND cidr IN (`+strings.Join(placeholders, ",")+`)
@@ -411,7 +411,7 @@ func appendAllowlistAudit(ctx context.Context, tx bun.Tx, cidr, action, actor, d
 
 // ListAllowlistAudit returns the audit trail, newest first.
 func (s *Store) ListAllowlistAudit(ctx context.Context, limit int) ([]AllowlistAuditRow, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.db.R().QueryContext(ctx, `
 		SELECT id, cidr, action, actor, at, detail
 		FROM threat_allowlist_audit
 		ORDER BY at DESC

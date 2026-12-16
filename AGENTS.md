@@ -831,9 +831,13 @@ diff that buys nothing. They are conventions now, not portability requirements:
 - `ON CONFLICT … DO UPDATE` only. Never `INSERT OR REPLACE`.
 - JSON as `TEXT`, parsed in Go. No `jsonb`, no SQLite `json1`.
 
-**SQLite runtime**: WAL, `busy_timeout=5000`, `SetMaxOpenConns(1)` plus a mutex
-serializing writes (the spec says "single writer goroutine"; a mutex gives the same
-guarantee with no lifecycle to leak).
+**SQLite runtime**: WAL, `busy_timeout=5000`, one writer connection
+(`SetMaxOpenConns(1)`) plus a mutex serializing writes (the spec says "single writer
+goroutine"; a mutex gives the same guarantee with no lifecycle to leak). A store may
+also open a `query_only` read pool (`sqlitex.OpenWithReaders`, read through
+`DB.R()`; threatd: 2 connections), because a read on the writer's connection stalls
+every write behind it. Every write, and every read that must be atomic with a write,
+stays on the writer.
 
 **LLM calls**: strict `response_format: json_schema` with `strict: true`, and
 **never send a `temperature` field** — some providers reject any non-default value

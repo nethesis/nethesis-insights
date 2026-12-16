@@ -13,12 +13,13 @@ import (
 
 // statsCacheTTL bounds how often /stats re-scans threat_events.
 // ThreatDailyStats is GROUP BY day, scenario with COUNT(DISTINCT
-// attacker_ip) over every retained event, and SQLite's single connection
-// (SetMaxOpenConns(1) plus the store's write mutex) means that scan holds
-// the store's only connection for its duration -- repeated page loads (an
-// operator hitting refresh, or several browsers open on the same dashboard)
-// can otherwise stall ingest writes behind a read nobody strictly needed
-// fresher than a few minutes ago.
+// attacker_ip) over every retained event, and it holds one of the store's
+// two read connections for its duration -- repeated page loads (an operator
+// hitting refresh, or several browsers open on the same dashboard) would
+// otherwise each start a scan of their own and leave the consensus pass
+// waiting for a read connection, for a result nobody strictly needed fresher
+// than a few minutes ago. (The scan no longer stalls ingest: reads are off
+// the writer's connection.)
 const statsCacheTTL = 5 * time.Minute
 
 // dailyStatsCache holds the last computed ThreatDailyStats result behind one
