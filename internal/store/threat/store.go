@@ -240,9 +240,22 @@ func (s *Store) Counts(ctx context.Context) (Counts, error) {
 // after since, for threatd_active_systems. threat_events rather than
 // threat_ingest_daily, because the latter is keyed by day and would make the
 // count jump at every UTC midnight.
+//
+// INDEXED BY, here and in consensusCandidatesQuery: without ANALYZE
+// statistics the planner prefers walking idx_threat_events_dedup to sorting,
+// and that walk reads every retained event rather than the window. On a
+// seven-day production table it held the only connection for 45 s per call
+// and ingest writes queued behind it timed out and were lost
+// (TestWindowQueriesSearchObservedAt).
+const activeSystemsQuery = `
+	SELECT count(DISTINCT system_id)
+	FROM threat_events INDEXED BY idx_threat_events_observed
+	WHERE observed_at >= ?
+`
+
 func (s *Store) ActiveSystems(ctx context.Context, since int64) (int, error) {
 	var n int
-	if err := s.db.QueryRowContext(ctx, `SELECT count(DISTINCT system_id) FROM threat_events WHERE observed_at >= ?`, since).Scan(&n); err != nil {
+	if err := s.db.QueryRowContext(ctx, activeSystemsQuery, since).Scan(&n); err != nil {
 		return 0, fmt.Errorf("threat: count active systems: %w", err)
 	}
 	return n, nil
@@ -569,14 +582,18 @@ func (s *Store) PruneFeedDownloadsDaily(ctx context.Context, olderThan int64) (i
 // ConsensusCandidates returns every (attacker_ip, scenario, system_id) triple
 // observed since the given instant. See ThreatCandidateRow for why the
 // grouping goes down to system_id.
+//
+// INDEXED BY: see activeSystemsQuery.
+const consensusCandidatesQuery = `
+	SELECT attacker_ip, scenario, system_id, SUM(hit_count), MAX(observed_at)
+	FROM threat_events INDEXED BY idx_threat_events_observed
+	WHERE observed_at >= ?
+	GROUP BY attacker_ip, scenario, system_id
+	ORDER BY attacker_ip, scenario, system_id
+`
+
 func (s *Store) ConsensusCandidates(ctx context.Context, since int64) ([]ThreatCandidateRow, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT attacker_ip, scenario, system_id, SUM(hit_count), MAX(observed_at)
-		FROM threat_events
-		WHERE observed_at >= ?
-		GROUP BY attacker_ip, scenario, system_id
-		ORDER BY attacker_ip, scenario, system_id
-	`, since)
+	rows, err := s.db.QueryContext(ctx, consensusCandidatesQuery, since)
 	if err != nil {
 		return nil, fmt.Errorf("store: consensus candidates: %w", err)
 	}

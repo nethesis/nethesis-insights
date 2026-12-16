@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 // Threat Shield cross-system reads for the operator UI, kept in a separate
@@ -29,17 +30,36 @@ func (s *Store) ListBlocklistEntries(ctx context.Context, limit int) ([]Blocklis
 	`, clampLimit(limit))
 }
 
+// threatEventsQuery builds the events listing with only the filters given.
+// A `(? = '' OR col = ?)` form would be one statement for every case, but it
+// hides both filters from the planner, which then walks every retained event
+// newest first looking for a match (TestThreatEventFiltersUseTheirIndex).
+func threatEventsQuery(systemID, attackerIP string, limit int) (string, []any) {
+	var where []string
+	var args []any
+	if systemID != "" {
+		where, args = append(where, "system_id = ?"), append(args, systemID)
+	}
+	if attackerIP != "" {
+		where, args = append(where, "attacker_ip = ?"), append(args, attackerIP)
+	}
+	query := `
+		SELECT id, system_id, attacker_ip, scenario, observed_at, hit_count, metadata
+		FROM threat_events`
+	if len(where) > 0 {
+		query += "\n\t\tWHERE " + strings.Join(where, " AND ")
+	}
+	query += `
+		ORDER BY observed_at DESC
+		LIMIT ?`
+	return query, append(args, clampLimit(limit))
+}
+
 // ListThreatEvents returns recent sanitized events, optionally filtered by
 // system and by attacker address -- the "who reported this IP" question.
 func (s *Store) ListThreatEvents(ctx context.Context, systemID, attackerIP string, limit int) ([]ThreatEventRow, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, system_id, attacker_ip, scenario, observed_at, hit_count, metadata
-		FROM threat_events
-		WHERE (? = '' OR system_id = ?)
-		  AND (? = '' OR attacker_ip = ?)
-		ORDER BY observed_at DESC
-		LIMIT ?
-	`, systemID, systemID, attackerIP, attackerIP, clampLimit(limit))
+	query, args := threatEventsQuery(systemID, attackerIP, limit)
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("store: list threat events: %w", err)
 	}

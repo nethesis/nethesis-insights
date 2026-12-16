@@ -672,7 +672,13 @@ answering `503` while the database is full of live entries. The order is
 load-bearing:
 
 1. `ConsensusCandidates(now - BLOCKLIST_WINDOW)` returns
-   `(attacker_ip, scenario, system_id)` triples.
+   `(attacker_ip, scenario, system_id)` triples. The query, like
+   `ActiveSystems` after it, names `INDEXED BY idx_threat_events_observed`:
+   threatd runs no `ANALYZE`, and without statistics SQLite walks the
+   dedup index to skip a sort, reading the whole retention instead of the
+   window. On production that held the only connection for 40–60 s per
+   query, so ingest writes queued behind it passed `THREAT_QUEUE_TIMEOUT`
+   and were dropped. `TestWindowQueriesSearchObservedAt` pins both plans.
 2. Go folds them per address into a distinct-system set, a scenario set, a hit
    sum and the latest sighting, and the allowlist is loaded.
 3. Expired entries are deleted — **before** step 4's upsert, not after it.
