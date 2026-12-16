@@ -2471,7 +2471,9 @@ fixable on their side: rtpengine's reports about the calls' own media
 (D23), kamailio dispatcher failures (D10), the proxy losing Redis or
 rtpengine while they restart and NethVoice timers failing while FreePBX
 restarts (D7), Redis's memory-overcommit warning and rspamd's action
-override notices (D3); I3 keeps only the proxy not starting. Each bump re-asks every pending class once. Asked
+override notices (D3); I3 keeps only the proxy not starting. Draft 11
+(`r11`, the same day) dismisses Loki queries too large for Loki's own
+limits ("received message larger than max", D24). Each bump re-asks every pending class once. Asked
 with no precedents (zero-shot) it was worse: 12% wrong instead of 6%. Most of
 the rules below exist so that every automatic decision stays undoable and
 the rewritten rules still get measured.

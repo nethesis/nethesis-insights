@@ -1,4 +1,4 @@
-# Review rules (draft 10)
+# Review rules (draft 11)
 
 Labels: customer = send to the customer; internal = keep for Nethesis;
 dismiss = nobody needs to act. Rules are checked in order; the first that
@@ -15,8 +15,9 @@ G2. Development problems the customer cannot act on are internal: bugs in
     infrastructure (I1-I5). A program describing its own internals without
     reporting an error, or warning about something that does not change
     how it behaves, is not a problem: D14. Exceptions: failing Mattermost
-    searches (D2), media-stream reports from rtpengine (D21) and Asterisk
-    assertions (D22) are dismissed.
+    searches (D2), media-stream reports from rtpengine (D21), Asterisk
+    assertions (D22) and Loki queries too large for Loki (D24) are
+    dismissed.
 G3. Configuration errors the administrator can fix go to the customer
     (C4, C6).
 G4. Temporary faults are never sent to the customer. A single request that
@@ -63,7 +64,8 @@ I2. Our infrastructure: the rclone backup gateway (every rclone-gateway
     error: uploads failing or interrupted, timeouts, names that do not
     resolve, dropped connections, servers down), the cluster task queue
     (Redis), monitoring/Prometheus/alert delivery, Loki queries made by our
-    collector. (A Loki query that timed out: D13.)
+    collector. (A Loki query that timed out: D13; one too large for Loki:
+    D24.)
 I3. The NethVoice proxy failing in itself: kamailio or rtpengine not
     starting. (Redis or rtpengine lost while they restart: D7. Parse, TLS,
     connection and dispatcher errors caused by outside traffic: D10.
@@ -173,3 +175,6 @@ D22. Asterisk's own assertions ("FRACK!, Failed assertion Excessive
 D23. Credentials or tokens that expire and are renewed on their own
     (NethCTI "wrong nullCallPeriod from nethvoice report: Token is
     expired").
+D24. Loki queries too large for Loki's own limits: gRPC "received message
+    larger than max" (ResourceExhausted), and the dropped scheduler or
+    frontend connections ("EOF") that come with it.
