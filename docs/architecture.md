@@ -737,7 +737,7 @@ load-bearing:
    because it has not finished yet.
 7. `PruneThreatIngestDaily(now - THREAT_INGEST_RETENTION)` drops per-system
    ingest-accounting rows past their own, much longer retention (default
-   `2160h`, 90 days, against `THREAT_EVENT_RETENTION`'s default week).
+   `2160h`, 90 days, against `THREAT_EVENT_RETENTION`'s default 3 days).
    `ListThreatSystems` is driven by this table, not `threat_events`, so
    without this step it grows by roughly one row per reporting system per
    day forever and every `GET /systems` aggregates the whole thing. The two

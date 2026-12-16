@@ -251,7 +251,7 @@ Applied in this order; each drop increments exactly one counter.
 6. **`created_at`** must parse as RFC3339 (`dropped_time`). A value more than
    24 h in the future is clamped to the server clock rather than dropped. A
    value older than the server's event retention (`THREAT_EVENT_RETENTION`,
-   7 days by default) is dropped (`dropped_time`): the server would delete it
+   3 days by default) is dropped (`dropped_time`): the server would delete it
    on its next prune anyway, so a backlog replayed after a longer outage loses
    only what could no longer have counted.
 
