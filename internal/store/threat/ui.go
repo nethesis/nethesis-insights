@@ -45,7 +45,7 @@ func threatEventsQuery(systemID, attackerIP string, limit int) (string, []any) {
 		where, args = append(where, "attacker_ip = ?"), append(args, attackerIP)
 	}
 	query := `
-		SELECT id, system_id, attacker_ip, scenario, observed_at, hit_count, metadata
+		SELECT system_id, attacker_ip, scenario, observed_at, hit_count, metadata
 		FROM threat_events`
 	if len(where) > 0 {
 		query += "\n\t\tWHERE " + strings.Join(where, " AND ")
@@ -72,7 +72,7 @@ func (s *Store) ListThreatEvents(ctx context.Context, systemID, attackerIP strin
 			r        ThreatEventRow
 			metadata sql.NullString
 		)
-		if err := rows.Scan(&r.ID, &r.SystemID, &r.AttackerIP, &r.Scenario,
+		if err := rows.Scan(&r.SystemID, &r.AttackerIP, &r.Scenario,
 			&r.ObservedAt, &r.HitCount, &metadata); err != nil {
 			return nil, fmt.Errorf("store: scan threat event: %w", err)
 		}

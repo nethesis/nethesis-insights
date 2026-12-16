@@ -19,7 +19,6 @@ import (
 
 	"github.com/nethesis/nethesis-insights/internal/model"
 	"github.com/nethesis/nethesis-insights/internal/platform/sqlitex"
-	"github.com/oklog/ulid/v2"
 )
 
 // Store is Threat Shield's SQLite-backed store: ingest, consensus inputs, the
@@ -79,8 +78,12 @@ func (s *Store) Init(ctx context.Context) error {
 		// attacker_ip is always a normalized netip.Addr.String(), which is
 		// what lets a portable TEXT column behave like Postgres INET: text
 		// equality is address identity.
+		//
+		// No surrogate key: an event's identity is the dedup key below. An
+		// id TEXT PRIMARY KEY used to sit here, read by nothing, and its
+		// unique index was one more B-tree write per event and ~20% of the
+		// table's live size. The batched prune deletes by rowid.
 		`CREATE TABLE IF NOT EXISTS threat_events (
-			id TEXT PRIMARY KEY,
 			system_id TEXT,
 			attacker_ip TEXT,
 			scenario TEXT,
@@ -313,10 +316,10 @@ func (s *Store) RegularSystems(ctx context.Context, sinceDay string, minDays int
 
 // ThreatEventRow is one stored threat_events row.
 type ThreatEventRow struct {
-	ID, SystemID, AttackerIP, Scenario string
-	ObservedAt                         int64
-	HitCount                           int64
-	Metadata                           map[string]any
+	SystemID, AttackerIP, Scenario string
+	ObservedAt                     int64
+	HitCount                       int64
+	Metadata                       map[string]any
 }
 
 // ThreatCandidateRow is one (attacker_ip, scenario, system_id) group inside
@@ -420,10 +423,10 @@ func (s *Store) InsertThreatEvents(ctx context.Context, systemID string, ev []mo
 			return 0, 0, fmt.Errorf("store: marshal threat metadata: %w", err)
 		}
 		res, err := tx.ExecContext(ctx, `
-			INSERT INTO threat_events (id, system_id, attacker_ip, scenario, observed_at, hit_count, metadata)
-			VALUES (?, ?, ?, ?, ?, ?, ?)
+			INSERT INTO threat_events (system_id, attacker_ip, scenario, observed_at, hit_count, metadata)
+			VALUES (?, ?, ?, ?, ?, ?)
 			ON CONFLICT(system_id, attacker_ip, scenario, observed_at) DO NOTHING
-		`, ulid.Make().String(), systemID, e.AttackerIP, e.Scenario, e.ObservedAt, e.HitCount, string(metadata))
+		`, systemID, e.AttackerIP, e.Scenario, e.ObservedAt, e.HitCount, string(metadata))
 		if err != nil {
 			return 0, 0, fmt.Errorf("store: insert threat event: %w", err)
 		}
@@ -883,8 +886,8 @@ func (s *Store) PruneThreatEvents(ctx context.Context, olderThan int64) (int, er
 		s.db.Lock()
 		res, err := s.db.ExecContext(ctx, `
 			DELETE FROM threat_events
-			WHERE id IN (
-				SELECT id FROM threat_events INDEXED BY idx_threat_events_observed
+			WHERE rowid IN (
+				SELECT rowid FROM threat_events INDEXED BY idx_threat_events_observed
 				WHERE observed_at < ?
 				LIMIT ?
 			)

@@ -74,3 +74,28 @@ func TestThreatEventFiltersUseTheirIndex(t *testing.T) {
 		}
 	}
 }
+
+// threat_events has no surrogate key. Its identity is the dedup key; an id
+// column was a TEXT ULID nobody read, and its unique index cost one more
+// B-tree write per event and ~20% of the table's live size on production.
+func TestThreatEventsHaveNoSurrogateKey(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	var n int
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT count(*) FROM pragma_table_info('threat_events') WHERE name = 'id'`).Scan(&n); err != nil {
+		t.Fatalf("table_info: %v", err)
+	}
+	if n != 0 {
+		t.Fatal("threat_events has an id column")
+	}
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT count(*) FROM sqlite_master WHERE type = 'index' AND tbl_name = 'threat_events' AND name LIKE 'sqlite_autoindex_%'`).Scan(&n); err != nil {
+		t.Fatalf("sqlite_master: %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("threat_events has %d automatic index(es); only the dedup key should be unique", n)
+	}
+}
+

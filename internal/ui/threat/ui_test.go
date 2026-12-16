@@ -228,12 +228,12 @@ func threatReader() *fakeReader {
 	}}
 	r.threatEvents = []threatstore.ThreatEventRow{
 		{
-			ID: "01EVENT0000000000000000000", SystemID: "sys-1", AttackerIP: "203.0.113.7",
+			SystemID: "sys-1", AttackerIP: "203.0.113.7",
 			Scenario: "crowdsecurity/ssh-bf", ObservedAt: 1700000100000, HitCount: 3,
 			Metadata: map[string]any{"duration_seconds": float64(14400)},
 		},
 		{
-			ID: "01EVENT0000000000000000001", SystemID: "sys-2", AttackerIP: "198.51.100.9",
+			SystemID: "sys-2", AttackerIP: "198.51.100.9",
 			Scenario: "crowdsecurity/port-scan", ObservedAt: 1700000090000, HitCount: 1,
 		},
 	}
